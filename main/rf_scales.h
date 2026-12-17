@@ -1,0 +1,141 @@
+#pragma once
+/*
+ * ANUBIS // SCALES OS — Unified MA'AT (Blue Team) & DUAT (Red Team Audit Lab) RF Engine
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+#define RF_MAX_APS         40
+#define RF_MAX_BLE         24
+#define RF_MAX_PROBES      12
+#define RF_SPEC_2G_BINS    13
+#define RF_SPEC_5G_BINS    16
+#define RF_ED_CHANNELS     16
+#define RF_CSI_WAVE_LEN    64
+
+typedef enum {
+    SIM_NONE = 0,
+    SIM_EVIL_TWIN,
+    SIM_DEAUTH_STORM,
+    SIM_AIRTAG_DRONE,
+    SIM_CSI_BREACH,
+    SIM_24G_JAMMER,
+    SIM_COUNT
+} rf_sim_t;
+
+typedef enum {
+    BLE_GENERIC = 0,
+    BLE_AIRTAG,
+    BLE_SMARTTAG,
+    BLE_TILE,
+    BLE_FMDN,
+    BLE_FLIPPER,
+    BLE_DRONE_RID,
+    BLE_FLOCK,
+    BLE_AXON,
+    BLE_META_GLASSES,
+} ble_kind_t;
+
+typedef struct {
+    char     ssid[33];
+    uint8_t  bssid[6];
+    uint8_t  channel;
+    uint8_t  band;       /* 0=2.4G, 1=5G */
+    int8_t   rssi;
+    uint8_t  auth_lvl;   /* 0=OPEN, 1=WEP, 2=WPA2, 3=WPA3 */
+    bool     is_wifi6;
+    bool     flag_twin;
+    bool     flag_cam;
+    uint64_t last_ms;
+} rf_ap_t;
+
+typedef struct {
+    uint8_t    mac[6];
+    uint32_t   fp;
+    ble_kind_t kind;
+    int8_t     rssi;
+    uint16_t   angle_deg;
+    uint32_t   seen;
+    uint64_t   last_ms;
+    bool       is_shadow;
+    char       label[14];
+} rf_ble_t;
+
+typedef struct {
+    uint8_t  src_mac[6];
+    char     ssid[33];
+    int8_t   rssi;
+    uint64_t last_ms;
+} rf_probe_t;
+
+typedef struct {
+    /* MA'AT Blue Team Metrics */
+    uint16_t ap_2g;
+    uint16_t ap_5g;
+    uint16_t ap_open;
+    uint16_t twin_pairs;
+    uint16_t twin_anom;
+    uint16_t deauth_pps;
+    uint32_t deauth_total;
+    uint16_t ble_total;
+    uint16_t ble_trackers;
+    uint16_t ble_drones;
+    uint16_t cam_suspects;
+    uint8_t  jam_channels;
+    uint8_t  threat_score;    /* 0..100 */
+    int8_t   scales_tilt;     /* -100..+100 */
+    uint8_t  rf_activity;     /* 0..100 */
+    char     flagged_ssid[33];
+    char     chyron[96];
+
+    /* Dual-Band Spectrum & 802.15.4 ED */
+    uint8_t  spec_2g[RF_SPEC_2G_BINS];
+    uint8_t  spec_5g[RF_SPEC_5G_BINS];
+    int8_t   ed_dbm[RF_ED_CHANNELS];
+
+    /* CSI Tomb Guard */
+    bool     csi_active;
+    bool     csi_armed;
+    uint8_t  csi_arm_sec;
+    bool     csi_breach;
+    uint16_t csi_breaches;
+    uint8_t  csi_motion;
+    uint8_t  csi_thresh;
+    uint8_t  csi_wave[RF_CSI_WAVE_LEN];
+
+    /* DUAT Red Team Lab Metrics */
+    uint8_t  probe_count;
+    rf_probe_t probes[RF_MAX_PROBES];
+    bool     beacon_lab_active;
+    uint32_t beacon_lab_tx;
+
+    /* Live tables */
+    rf_ap_t  aps[RF_MAX_APS];
+    rf_ble_t ble[RF_MAX_BLE];
+
+    /* System status */
+    bool     ap_running;
+    bool     sd_mounted;
+    uint32_t sd_records;
+    uint32_t uptime_sec;
+    uint8_t  reset_reason;
+    rf_sim_t sim_mode;
+} rf_state_t;
+
+esp_err_t rf_scales_init(void);
+void rf_scales_get_state(rf_state_t *out);
+
+/* Controls */
+void rf_scales_set_ap(bool enable);
+void rf_scales_csi_toggle(void);
+void rf_scales_cycle_sim(void);
+void rf_scales_set_sim(rf_sim_t sim);
+const char *rf_scales_sim_name(rf_sim_t sim);
+void rf_scales_toggle_beacon_lab(void);
+void rf_scales_request_scan(void);
+void rf_scales_set_sd_info(bool mounted, uint32_t records);
+
+/* BLE ingestion */
+void rf_scales_ingest_ble(const uint8_t mac[6], uint32_t fp, ble_kind_t kind,
+                          int8_t rssi, const char *label);

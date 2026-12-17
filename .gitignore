@@ -1,0 +1,14 @@
+# Build outputs
+build/
+sdkconfig
+sdkconfig.old
+*.pyc
+__pycache__/
+.DS_Store
+Thumbs.db
+
+# Android / Gradle build outputs
+echo-show-5/.gradle/
+echo-show-5/local.properties
+echo-show-5/app/build/
+echo-show-5/.idea/

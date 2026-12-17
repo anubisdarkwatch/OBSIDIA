@@ -1,0 +1,27 @@
+menu "ANUBIS // SCALES OS Board Selection"
+
+choice SCALES_BOARD_TARGET
+    prompt "Target Hardware Board"
+    default SCALES_BOARD_TDONGLE_C5
+
+config SCALES_BOARD_TDONGLE_C5
+    bool "LilyGo T-Dongle-C5 (ESP32-C5, 160x80 ST7735S, Dual-Band 5G + 802.15.4 + APA102)"
+
+config SCALES_BOARD_STICKS3
+    bool "M5Stack StickS3 (ESP32-S3, 240x135 ST7789P3, ES8311 I2S Mic + BMI270 IMU + IR)"
+
+config SCALES_BOARD_CYD
+    bool "Classic CYD ESP32-2432S028 (ESP32, 320x240 ILI9341, XPT2046 Touch + RGB)"
+
+config SCALES_BOARD_CYD32
+    bool "CYD 3.2 Cap ESP32-2432S032 V1.2 (ESP32, 320x240 ST7789 IPS, GT911 Cap Touch + BL27 + RGB)"
+
+config SCALES_BOARD_TDECK
+    bool "LilyGo T-Deck / Plus (ESP32-S3, 320x240 ST7789, Touch + Trackball + KB + ES7210 Mic + LoRa)"
+
+config SCALES_BOARD_NM_CYD_C5
+    bool "RockBase NM-CYD-C5 + NM-RF-HAT (ESP32-C5, 320x240 ST7789, Touch + 5G + 802.15.4 + RF-HAT)"
+
+endchoice
+
+endmenu

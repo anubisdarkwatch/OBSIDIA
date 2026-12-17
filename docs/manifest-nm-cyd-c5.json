@@ -1,0 +1,13 @@
+{
+  "name": "ANUBIS // SCALEWATCH — RockBase NM-CYD-C5 + NM-RF-HAT",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C5",
+      "parts": [
+        { "path": "firmware/scalewatch-nm-cyd-c5-merged.bin", "offset": 0 }
+      ]
+    }
+  ]
+}

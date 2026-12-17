@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>OBSIDIA // Echo Show 5 (960x480)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 60 FPS Egyptian Hieroglyph Matrix Rain Canvas -->
+  <canvas id="rainCanvas"></canvas>
+
+  <!-- Cinematic Boot Splash Overlay -->
+  <div id="splash" onclick="skipSplash()">
+    <div class="splash-inner">
+      <div class="splash-art-wrap">
+        <img src="assets/anubis_splash.jpg" alt="OBSIDIA" class="splash-art" />
+        <div class="splash-scanline"></div>
+      </div>
+      <div class="splash-title" data-text="OBSIDIA">OBSIDIA</div>
+      <div class="splash-sub">BLUE &nbsp;//&nbsp; RED &nbsp;//&nbsp; AUDIO &nbsp;//&nbsp; LORA</div>
+      <div class="splash-bar"><div class="splash-bar-fill" id="splashFill"></div></div>
+    </div>
+  </div>
+
+  <!-- Main 960x480 OBSIDIA OS Shell -->
+  <div id="shell">
+    <!-- Persistent Sharp Red & Black Top HUD Bar -->
+    <header class="topbar">
+      <div class="brand-left" id="topLeft">
+        <img src="assets/anubis_splash.jpg" class="top-logo" alt="" />
+        <span class="brand-name">OBSIDIA</span>
+        <span class="brand-ver">ECHO-5</span>
+      </div>
+      <div class="top-center" id="topCenter"></div>
+      <div class="top-right">
+        <span class="badge" id="bBridge">BRIDGE: LOCAL</span>
+        <span class="badge badge-cyan" id="bBle">BLE</span>
+        <span class="badge badge-emerald" id="bLora">LORA</span>
+        <span class="badge badge-violet" id="bMic">MIC</span>
+        <span class="clock" id="clock">00:00</span>
+      </div>
+    </header>
+
+    <!-- Dynamic Workspace -->
+    <main id="stage"></main>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

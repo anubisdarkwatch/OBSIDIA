@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ANUBIS // SCALEWATCH — Universal Multi-Board Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root {
+      --bg: #070103;
+      --bg2: #12050c;
+      --card: rgba(24, 9, 18, 0.86);
+      --border: rgba(226, 170, 36, 0.28);
+      --gold: #e2aa24;
+      --gold-hi: #ffd166;
+      --crimson: #ff1133;
+      --crimson-hi: #ff4564;
+      --cyan: #00d4ff;
+      --violet: #a030ff;
+      --text: #f7eef2;
+      --muted: #a68fa0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 17, 51, 0.22), transparent 60%),
+        radial-gradient(ellipse 60% 45% at 85% 20%, rgba(0, 212, 255, 0.14), transparent 55%),
+        radial-gradient(ellipse 60% 45% at 15% 25%, rgba(160, 48, 255, 0.16), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    .grid-bg {
+      position: fixed; inset: 0; pointer-events: none; z-index: -1;
+      background-image:
+        linear-gradient(rgba(226, 170, 36, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(226, 170, 36, 0.04) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 64px; }
+    header {
+      text-align: center;
+      padding: 28px 20px 24px;
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(22, 6, 14, 0.92), rgba(11, 3, 8, 0.86));
+      border: 1px solid var(--border);
+      box-shadow: 0 0 40px rgba(255, 17, 51, 0.14), inset 0 1px 0 rgba(255, 209, 102, 0.2);
+      position: relative;
+      overflow: hidden;
+    }
+    .banner-img {
+      max-width: 440px; width: 88%; height: auto;
+      filter: drop-shadow(0 0 18px rgba(255, 17, 51, 0.5));
+      margin-bottom: 10px;
+    }
+    .tagline {
+      font-size: 13px; letter-spacing: 3px; text-transform: uppercase;
+      color: var(--gold-hi); font-weight: 700; margin-bottom: 10px;
+    }
+    .subtitle {
+      color: var(--muted); max-width: 720px; margin: 0 auto 18px; font-size: 15px;
+    }
+    .pillars {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
+      margin: 22px 0 30px;
+    }
+    .pillar {
+      padding: 16px; border-radius: 14px; background: var(--card);
+      border: 1px solid rgba(255,255,255,0.08);
+      text-align: left;
+    }
+    .pillar.maat { border-top: 3px solid var(--cyan); }
+    .pillar.freq { border-top: 3px solid var(--violet); }
+    .pillar.duat { border-top: 3px solid var(--crimson); }
+    .pillar h3 { font-size: 14px; letter-spacing: 1.5px; margin-bottom: 6px; }
+    .pillar.maat h3 { color: var(--cyan); }
+    .pillar.freq h3 { color: #d58aff; }
+    .pillar.duat h3 { color: var(--crimson-hi); }
+    .pillar p { font-size: 13px; color: var(--muted); }
+
+    .section-title {
+      font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase;
+      color: var(--gold); margin: 28px 0 14px; display: flex; align-items: center; gap: 10px;
+    }
+    .section-title::after {
+      content: ""; flex: 1; height: 1px;
+      background: linear-gradient(90deg, rgba(226,170,36,0.45), transparent);
+    }
+
+    .board-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+      gap: 14px; margin-bottom: 22px;
+    }
+    .board-card {
+      background: var(--card);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 16px;
+      padding: 16px;
+      cursor: pointer;
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+      position: relative;
+      text-align: left;
+    }
+    .board-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(255, 209, 102, 0.55);
+    }
+    .board-card.active {
+      border-color: var(--gold-hi);
+      box-shadow: 0 0 24px rgba(226, 170, 36, 0.25), inset 0 0 18px rgba(255, 17, 51, 0.12);
+      background: linear-gradient(160deg, rgba(42, 12, 26, 0.95), rgba(16, 6, 14, 0.95));
+    }
+    .board-tier {
+      display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 1px;
+      padding: 3px 8px; border-radius: 999px; margin-bottom: 8px;
+      background: rgba(226, 170, 36, 0.16); color: var(--gold-hi);
+      border: 1px solid rgba(226, 170, 36, 0.38);
+    }
+    .board-name { font-size: 16px; font-weight: 700; margin-bottom: 4px; color: #fff; }
+    .board-chip { font-size: 12px; color: var(--cyan); font-family: monospace; margin-bottom: 10px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 5px; }
+    .badge {
+      font-size: 10px; padding: 2px 7px; border-radius: 6px;
+      background: rgba(255,255,255,0.06); color: #dcd0d8;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .badge.mic { background: rgba(160, 48, 255, 0.22); color: #e2b8ff; border-color: rgba(160,48,255,0.45); }
+    .badge.c5  { background: rgba(0, 212, 255, 0.16); color: #8ceeff; border-color: rgba(0,212,255,0.4); }
+    .badge.hat { background: rgba(255, 17, 51, 0.2); color: #ff8ea1; border-color: rgba(255,17,51,0.45); }
+
+    .flash-panel {
+      display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; align-items: center;
+      padding: 24px; border-radius: 18px;
+      background: linear-gradient(135deg, rgba(29, 8, 19, 0.94), rgba(12, 5, 14, 0.94));
+      border: 1px solid rgba(226, 170, 36, 0.45);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    }
+    .flash-title { font-size: 22px; font-weight: 800; color: var(--gold-hi); margin-bottom: 6px; }
+    .flash-desc { font-size: 14px; color: #d8c7d2; margin-bottom: 12px; }
+    .flash-specs {
+      font-family: monospace; font-size: 12px; color: #a7c9d8;
+      background: rgba(0,0,0,0.42); padding: 10px 12px; border-radius: 10px;
+      border: 1px solid rgba(0,212,255,0.2);
+    }
+    .flash-cta {
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      padding: 18px; border-radius: 14px;
+      background: rgba(7, 1, 3, 0.65); border: 1px dashed rgba(226,170,36,0.35);
+    }
+    .install-btn {
+      appearance: none; border: none; cursor: pointer;
+      padding: 14px 28px; border-radius: 12px;
+      font-size: 15px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;
+      color: #070103;
+      background: linear-gradient(135deg, #ffd166, #e2aa24 55%, #ff4564);
+      box-shadow: 0 0 24px rgba(255, 69, 100, 0.4);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .install-btn:hover { transform: scale(1.03); filter: brightness(1.1); }
+    .dl-link {
+      font-size: 12px; color: var(--cyan); text-decoration: none;
+    }
+    .dl-link:hover { text-decoration: underline; }
+
+    .preview-grid {
+      display: grid; grid-template-columns: 1fr; gap: 18px; margin-top: 14px;
+    }
+    .preview-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 16px; text-align: center;
+    }
+    .preview-card img {
+      max-width: 100%; border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 8px 28px rgba(0,0,0,0.6);
+    }
+    .preview-caption { font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+    footer {
+      text-align: center; margin-top: 40px; font-size: 12px; color: var(--muted);
+    }
+    footer a { color: var(--gold-hi); text-decoration: none; }
+    @media (max-width: 760px) {
+      .pillars, .flash-panel { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="grid-bg"></div>
+  <div class="wrap">
+    <header>
+      <img class="banner-img" src="assets/anubis-banner.png" alt="ANUBIS DARKWATCH" onerror="this.style.display='none'" />
+      <div class="tagline">ANUBIS // SCALEWATCH &bull; DARKWATCH MULTI-BOARD FIRMWARE</div>
+      <p class="subtitle">
+        One brand-crafted obsidian &amp; gold firmware balancing <strong>Blue Team RF Defense (MA'AT)</strong>,
+        <strong>Live Musical Scales &amp; Beat-Commander DJ DSP (MERET)</strong>, and
+        <strong>Authorized Red Team Audit Tools (DUAT)</strong> across 5 ESP32 screen boards.
+      </p>
+      <div class="pillars">
+        <div class="pillar maat">
+          <h3>MA'AT // BLUE TEAM</h3>
+          <p>Dual-band 2.4G+5G Evil-Twin &amp; downgrade alerts, deauth radar, IEEE 802.15.4 jammer sweep, BLE 5 tracker/Flipper/Drone radar &amp; Wi-Fi CSI Tomb Guard.</p>
+        </div>
+        <div class="pillar freq">
+          <h3>MERET // MUSICAL SCALES</h3>
+          <p>On-chip 12-semitone Goertzel Chromagram &rarr; Camelot Wheel + glowing piano scale strip, sub-bass BPM &amp; Drop Predictor, TrackID log, and ESP-NOW Beat-Commander Mesh.</p>
+        </div>
+        <div class="pillar duat">
+          <h3>DUAT // RED TEAM LAB</h3>
+          <p>Authorized Wi-Fi posture grader (OPEN/WEP/WPA2/WPA3), live Probe OSINT sniffer, IDS test beacon lab, and NM-RF-HAT 6-pos DIP hardware switchboard.</p>
+        </div>
+      </div>
+    </header>
+
+    <div class="section-title">1. Select Your Hardware Board</div>
+    <div class="board-grid" id="boardGrid"></div>
+
+    <div class="flash-panel">
+      <div>
+        <div class="flash-title" id="selTitle">LilyGo T-Dongle-C5</div>
+        <div class="flash-desc" id="selDesc"></div>
+        <div class="flash-specs" id="selSpecs"></div>
+      </div>
+      <div class="flash-cta">
+        <esp-web-install-button id="flashBtn" manifest="manifest-tdongle-c5.json">
+          <button slot="activate" class="install-btn">Flash SCALEWATCH</button>
+        </esp-web-install-button>
+        <a id="dlBin" class="dl-link" href="firmware/scalewatch-tdongle-c5-merged.bin" download>
+          Download Merged .bin (0x0)
+        </a>
+        <div style="font-size:11px;color:#a68fa0;text-align:center;">
+          Chrome / Edge desktop via Web Serial &bull; Hold BOOT if port doesn't respond
+        </div>
+      </div>
+    </div>
+
+    <div class="section-title">2. Live Adaptive UI Showcase (All 3 Screen Tiers)</div>
+    <div class="preview-grid">
+      <div class="preview-card">
+        <img src="scalewatch-demo.gif" alt="ANUBIS SCALEWATCH Animated Preview" />
+        <div class="preview-caption">Animated Deck UI (320&times;240): Golden Scales Launcher &rarr; Camelot Harmonic Wheel + Glowing Piano Scale Strip &rarr; Anubis Eye Radar &rarr; Dual-Band CSI &rarr; DUAT Lab</div>
+      </div>
+      <div class="preview-card">
+        <img src="preview-all-tiers.png" alt="ANUBIS SCALEWATCH Multi-Tier Screens" />
+        <div class="preview-caption">Adaptive Band-Rendered Graphics Engine: Micro (160&times;80) &bull; Compact (240&times;135) &bull; Touch Deck (320&times;240)</div>
+      </div>
+    </div>
+
+    <footer>
+      Built for <strong>Anubis Darkwatch</strong> &bull;
+      <a href="https://anubisdarkwatch.com" target="_blank">anubisdarkwatch.com</a> &bull;
+      <a href="https://listentoanubis.online" target="_blank">listentoanubis.online</a> &bull;
+      Authorized security research &amp; live audio visualization only.
+    </footer>
+  </div>
+
+  <script>
+    const BOARDS = [
+      {
+        id: 'tdongle-c5',
+        name: 'LilyGo T-Dongle-C5',
+        tier: 'MICRO 160x80',
+        chip: 'ESP32-C5 (RISC-V)',
+        desc: 'Pocket dual-band 2.4/5 GHz + IEEE 802.15.4 + BLE 5.0 USB sentinel & Beat-Commander Follower with APA102 glowing aura and MicroSD logging.',
+        specs: 'LCD: ST7735S 160x80 (BL=GPIO0 active-low) | LED: APA102 (4/5) | BTN: GPIO28 | SD: SPI2 CS23',
+        badges: [['5GHz + 802.15.4', 'c5'], ['APA102', ''], ['MicroSD', ''], ['Mesh Follower', '']]
+      },
+      {
+        id: 'sticks3',
+        name: 'M5Stack StickS3',
+        tier: 'COMPACT 240x135',
+        chip: 'ESP32-S3 (Xtensa)',
+        desc: 'Pocket Beat-Commander CONDUCTOR! Live 24-bit ES8311 MEMS microphone drives on-chip Camelot key + BPM + Drop detection and syncs nearby boards via ESP-NOW.',
+        specs: 'LCD: ST7789P3 240x135 | MIC: ES8311 I2S (MCLK18 BCLK17 WS15 DIN16) | BTN: GPIO11 & GPIO12',
+        badges: [['ES8311 Mic DSP', 'mic'], ['Conductor TX', 'mic'], ['BMI270 IMU', ''], ['2 Buttons', '']]
+      },
+      {
+        id: 'cyd',
+        name: 'Classic CYD 2.8" (2432S028)',
+        tier: 'DECK 320x240',
+        chip: 'ESP32 (Xtensa)',
+        desc: 'Affordable 2.8" touchscreen desk console running our 25.6 KB band-rendered DMA graphics engine with zero PSRAM required, persistent touch dock & RGB LED.',
+        specs: 'LCD: ILI9341 320x240 (HSPI, BL=21) | TOUCH: XPT2046 (25/33/32/39/36) | SD: VSPI CS5 | RGB: 4/16/17',
+        badges: [['XPT2046 Touch', ''], ['Zero-PSRAM DMA', ''], ['RGB Aura', ''], ['MicroSD', '']]
+      },
+      {
+        id: 'cyd-32',
+        name: 'CYD 3.2" Cap (2432S032)',
+        tier: 'DECK 320x240',
+        chip: 'ESP32 (Xtensa)',
+        desc: 'Upgraded 3.2" IPS ST7789 Cheap Yellow Display with buttery GT911 capacitive glass touch, zero-PSRAM DMA rendering, 4-tab dock, RGB LED & MicroSD.',
+        specs: 'LCD: ST7789 320x240 IPS (HSPI, BL=27) | TOUCH: GT911 I2C (33/32 RST25 INT21) | SD: VSPI CS5 | RGB: 4/16/17',
+        badges: [['GT911 Cap Touch', 'c5'], ['ST7789 IPS', ''], ['Zero-PSRAM DMA', ''], ['RGB Aura', '']]
+      },
+      {
+        id: 'tdeck',
+        name: 'LilyGo T-Deck / Plus',
+        tier: 'FLAGSHIP 320x240',
+        chip: 'ESP32-S3 (Xtensa)',
+        desc: 'All-in-one flagship cyber & DJ cyberdeck! Capacitive GT911 touch, 5-way trackball, I2C QWERTY keyboard, ES7210 live microphone Conductor, SX1262 LoRa & MicroSD.',
+        specs: 'PWR: GPIO10 HIGH | LCD: ST7789 320x240 | I2C(18/8): GT911 + KB(0x55) + ES7210(0x40) | Trackball',
+        badges: [['ES7210 Mic DSP', 'mic'], ['GT911 Touch', ''], ['QWERTY + Trackball', ''], ['SX1262 LoRa', '']]
+      },
+      {
+        id: 'nm-cyd-c5',
+        name: 'NM-CYD-C5 + NM-RF-HAT',
+        tier: 'DECK 320x240',
+        chip: 'ESP32-C5 (RISC-V)',
+        desc: 'RockBase 5 GHz + 802.15.4 touchscreen powerhouse paired with the 6-position DIP NM-RF-HAT switchboard (CC1101 Sub-GHz, nRF24L01, PN532 NFC, IR & RF433).',
+        specs: 'LCD: ST7789 320x240 | Shared SPI2 (6/7/2): LCD23 + Touch1 + SD10 + RF-HAT | WS2812: GPIO27',
+        badges: [['5GHz + 802.15.4', 'c5'], ['NM-RF-HAT 6-DIP', 'hat'], ['XPT2046 Touch', ''], ['WS2812', '']]
+      }
+    ];
+
+    const grid = document.getElementById('boardGrid');
+    function selectBoard(id) {
+      const b = BOARDS.find(x => x.id === id) || BOARDS[0];
+      document.querySelectorAll('.board-card').forEach(el => {
+        el.classList.toggle('active', el.dataset.id === b.id);
+      });
+      document.getElementById('selTitle').textContent = `${b.name} — ${b.tier}`;
+      document.getElementById('selDesc').textContent = b.desc;
+      document.getElementById('selSpecs').textContent = b.specs;
+      document.getElementById('flashBtn').setAttribute('manifest', `manifest-${b.id}.json`);
+      const dl = document.getElementById('dlBin');
+      dl.href = `firmware/scalewatch-${b.id}-merged.bin`;
+      dl.textContent = `Download scalewatch-${b.id}-merged.bin (flash @ 0x0)`;
+    }
+
+    BOARDS.forEach(b => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'board-card';
+      card.dataset.id = b.id;
+      card.innerHTML = `
+        <div class="board-tier">${b.tier}</div>
+        <div class="board-name">${b.name}</div>
+        <div class="board-chip">${b.chip}</div>
+        <div class="badges">${b.badges.map(([t, c]) => `<span class="badge ${c}">${t}</span>`).join('')}</div>
+      `;
+      card.onclick = () => selectBoard(b.id);
+      grid.appendChild(card);
+    });
+    selectBoard('tdongle-c5');
+  </script>
+</body>
+</html>

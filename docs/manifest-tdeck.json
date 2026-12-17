@@ -1,0 +1,13 @@
+{
+  "name": "ANUBIS // SCALEWATCH — LilyGo T-Deck / Plus",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        { "path": "firmware/scalewatch-tdeck-merged.bin", "offset": 0 }
+      ]
+    }
+  ]
+}

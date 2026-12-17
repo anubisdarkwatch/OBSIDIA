@@ -1,0 +1,13 @@
+{
+  "name": "ANUBIS // SCALEWATCH — LilyGo T-Dongle-C5",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-C5",
+      "parts": [
+        { "path": "firmware/scalewatch-tdongle-c5-merged.bin", "offset": 0 }
+      ]
+    }
+  ]
+}

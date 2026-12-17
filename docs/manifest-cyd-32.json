@@ -1,0 +1,13 @@
+{
+  "name": "ANUBIS // SCALEWATCH — CYD 3.2\" Cap (ESP32-2432S032 V1.2)",
+  "version": "1.0.0",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32",
+      "parts": [
+        { "path": "firmware/scalewatch-cyd-32-merged.bin", "offset": 0 }
+      ]
+    }
+  ]
+}
