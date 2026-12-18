@@ -52,6 +52,9 @@ void gfx_set_backlight(uint8_t percent);
 /* Execute a full frame render across all DMA bands (zero flicker, constant ~25KB RAM!) */
 void gfx_render_frame(gfx_draw_fn_t draw_cb, void *ctx);
 
+/* True if any row of [y, y+h) lies in the band currently being rendered (cheap culling) */
+bool gfx_band_visible(int y, int h);
+
 /* Color math */
 uint16_t gfx_blend(uint16_t dst, uint16_t src, uint8_t alpha);
 uint16_t gfx_lerp_col(uint16_t a, uint16_t b, uint8_t t); /* t 0..255 */

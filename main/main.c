@@ -91,7 +91,12 @@ void app_main(void)
 #else
         scales_ui_render(&s_rf, &s_fq, now_ms);
 #endif
-        led_aura_tick(now_ms, scales_ui_active_pillar(), s_rf.threat_score,
+#if BOARD_TIER == TIER_DECK
+        uint8_t aura_pillar = obsidia_ui_active_pillar();
+#else
+        uint8_t aura_pillar = scales_ui_active_pillar();
+#endif
+        led_aura_tick(now_ms, aura_pillar, s_rf.threat_score,
                       s_fq.energy, s_fq.beat_hit, s_fq.drop_now);
 
         if (now_ms - last_sd_ms >= 5000) {

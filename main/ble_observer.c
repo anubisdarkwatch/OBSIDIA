@@ -49,12 +49,31 @@ static void parse_adv(const uint8_t addr[6], const uint8_t *data, uint8_t len, i
         const uint8_t *v = &data[pos + 2];
         uint8_t vl = (uint8_t)(al - 1);
 
-        if (at == 0x16 && vl >= 4) {
+        if ((at == 0x02 || at == 0x03) && vl >= 2) {
+            /* Incomplete / complete list of 16-bit service UUIDs */
+            for (uint8_t k = 0; k + 1 < vl; k += 2) {
+                uint16_t u = (uint16_t)v[k] | ((uint16_t)v[k + 1] << 8);
+                if (u == 0x3081 || u == 0x3082 || u == 0x3083) {
+                    kind = BLE_FLIPPER; fp = fnv1a(addr, 6); lbl = "Flipper";
+                } else if (u == 0xFEED && kind == BLE_GENERIC) {
+                    kind = BLE_TILE; fp = fnv1a(addr, 6); lbl = "Tile Tag";
+                } else if (u == 0xFD5A && kind == BLE_GENERIC) {
+                    kind = BLE_SMARTTAG; fp = fnv1a(addr, 6); lbl = "SmartTag";
+                } else if (u == 0xFD5F && kind == BLE_GENERIC) {
+                    kind = BLE_META_GLASSES; fp = fnv1a(addr, 6); lbl = "Meta Glasses";
+                }
+            }
+        } else if (at == 0x16 && vl >= 3) {
             uint16_t u = (uint16_t)v[0] | ((uint16_t)v[1] << 8);
             if (u == 0xFFFA && v[2] == 0x0D) { kind = BLE_DRONE_RID; fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "Drone RID"; }
             else if (u == 0xFEED) { kind = BLE_TILE;     fp = fnv1a(v, vl > 10 ? 10 : vl); lbl = "Tile Tag"; }
             else if (u == 0xFD5A) { kind = BLE_SMARTTAG; fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "SmartTag"; }
-            else if (u == 0xFEAA) { kind = BLE_FMDN;     fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "FindMy Tag"; }
+            /* 0xFEAA is shared with ordinary Eddystone beacons: only frame types 0x40/0x41
+             * are Google Find My Device Network trackers. */
+            else if (u == 0xFEAA && (v[2] == 0x40 || v[2] == 0x41)) {
+                kind = BLE_FMDN; fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "FindMy Tag";
+            }
+            else if (u == 0xFD5F) { kind = BLE_META_GLASSES; fp = fnv1a(addr, 6); lbl = "Meta Glasses"; }
             else if (u == 0x3081 || u == 0x3082 || u == 0x3083) { kind = BLE_FLIPPER; fp = fnv1a(addr, 6); lbl = "Flipper"; }
         } else if (at == 0xFF && vl >= 4) {
             uint16_t m = (uint16_t)v[0] | ((uint16_t)v[1] << 8);

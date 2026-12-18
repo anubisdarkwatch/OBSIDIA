@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Crypto test vectors (AES-128, SHA-256, HMAC, MeshCore channel hash)
+        run: |
+          cc -O2 -Wall -Werror -Imain tools/test_crypto.c main/obsidia_crypto.c -o test_crypto
+          ./test_crypto
+
+  firmware:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { board: tdeck,      chip: esp32s3 }
+          - { board: sticks3,    chip: esp32s3 }
+          - { board: cyd,        chip: esp32 }
+          - { board: cyd-32,     chip: esp32 }
+          - { board: tdongle-c5, chip: esp32c5 }
+          - { board: nm-cyd-c5,  chip: esp32c5 }
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.board }}
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          B=build/${{ matrix.board }}
+          idf.py -B $B -DIDF_TARGET=${{ matrix.chip }} -DSDKCONFIG=$B/sdkconfig \
+                 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.board.${{ matrix.board }}" build
+          (cd $B && python -m esptool --chip ${{ matrix.chip }} merge-bin \
+               -o ../obsidia-${{ matrix.board }}-merged.bin @flash_args)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: obsidia-${{ matrix.board }}
+          path: build/obsidia-${{ matrix.board }}-merged.bin

@@ -37,6 +37,10 @@ static uint16_t           *s_band_fb = NULL;
 static uint16_t           *s_dma_buf = NULL;
 static int                 s_band_y0 = 0;
 static int                 s_band_y1 = BAND_H;
+/* Async pixel DMA: the band that was just flushed keeps streaming over SPI while the
+ * next band is rendered into s_band_fb, roughly halving frame time on 320x240 decks. */
+static spi_transaction_t   s_px_trans;
+static bool                s_px_inflight = false;
 
 /* Crisp 5x7 ASCII font (0x20..0x7E) */
 static const uint8_t FONT5X7[95][5] = {
@@ -264,10 +268,26 @@ static void flush_current_band(void)
         }
     }
 
+    /* Wait for the previous band's DMA before reusing s_dma_buf (mutex still held) */
+    if (s_px_inflight) {
+        spi_transaction_t *done = NULL;
+        spi_device_get_trans_result(s_spi, &done, portMAX_DELAY);
+        s_px_inflight = false;
+        xSemaphoreGive(s_spi_mtx);
+    }
+
+    /* RGB565 -> big-endian, two pixels per 32-bit word */
     int px_cnt = SCREEN_W * bh;
-    for (int i = 0; i < px_cnt; i++) {
-        uint16_t c = s_band_fb[i];
-        s_dma_buf[i] = (uint16_t)((c << 8) | (c >> 8));
+    const uint32_t *src32 = (const uint32_t *)s_band_fb;
+    uint32_t *dst32 = (uint32_t *)s_dma_buf;
+    int words = px_cnt >> 1;
+    for (int i = 0; i < words; i++) {
+        uint32_t v = src32[i];
+        dst32[i] = ((v & 0x00FF00FFU) << 8) | ((v >> 8) & 0x00FF00FFU);
+    }
+    if (px_cnt & 1) {
+        uint16_t c = s_band_fb[px_cnt - 1];
+        s_dma_buf[px_cnt - 1] = (uint16_t)((c << 8) | (c >> 8));
     }
 
     uint16_t x0 = LCD_COL_OFF;
@@ -282,9 +302,28 @@ static void flush_current_band(void)
     lcd_cmd(0x2B); lcd_data(ra, 4);
     lcd_cmd(0x2C);
     gpio_set_level(PIN_LCD_DC, 1);
-    spi_transaction_t t = { .length = (size_t)px_cnt * 16, .tx_buffer = s_dma_buf };
-    spi_device_transmit(s_spi, &t);
+    memset(&s_px_trans, 0, sizeof(s_px_trans));
+    s_px_trans.length = (size_t)px_cnt * 16;
+    s_px_trans.tx_buffer = s_dma_buf;
+    if (spi_device_queue_trans(s_spi, &s_px_trans, portMAX_DELAY) == ESP_OK) {
+        s_px_inflight = true;           /* mutex released when this DMA completes */
+    } else {
+        xSemaphoreGive(s_spi_mtx);
+    }
+}
+
+static void finish_frame_dma(void)
+{
+    if (!s_px_inflight) return;
+    spi_transaction_t *done = NULL;
+    spi_device_get_trans_result(s_spi, &done, portMAX_DELAY);
+    s_px_inflight = false;
     xSemaphoreGive(s_spi_mtx);
+}
+
+bool gfx_band_visible(int y, int h)
+{
+    return (y + h > s_band_y0) && (y < s_band_y1);
 }
 
 void gfx_render_frame(gfx_draw_fn_t draw_cb, void *ctx)
@@ -297,6 +336,7 @@ void gfx_render_frame(gfx_draw_fn_t draw_cb, void *ctx)
         draw_cb(ctx);
         flush_current_band();
     }
+    finish_frame_dma();
 }
 
 uint16_t gfx_blend(uint16_t dst, uint16_t src, uint8_t alpha)

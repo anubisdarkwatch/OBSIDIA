@@ -10,6 +10,7 @@
 
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -31,6 +32,9 @@ static uint32_t          s_deauth_win = 0;
 static uint32_t          s_wifi_win = 0;
 static uint64_t          s_sim_until_ms = 0;
 static volatile bool     s_scan_req = false;
+static volatile int8_t   s_ap_req = -1;      /* -1 = none, 0 = sentinel, 1 = web deck AP */
+static TaskHandle_t      s_rf_task = NULL;
+static char              s_ap_pass[20] = "obsidia-0000";
 
 #if BOARD_HAS_802154 && CONFIG_IEEE802154_ENABLED
 static SemaphoreHandle_t s_ed_sem = NULL;
@@ -223,9 +227,9 @@ static void IRAM_ATTR i154_rx_cb(uint8_t *frame, esp_ieee802154_frame_info_t *in
 static void send_lab_beacon(uint32_t seq)
 {
     static const char *LAB_SSIDS[] = {
-        "ANUBIS-LAB-AUDIT",
-        "SCALEWATCH-IDS-LAB",
-        "DARKWATCH-LAB"
+        "OBSIDIA-LAB",
+        "OBSIDIA-LAB-IDS",
+        "OBSIDIA-LAB-AUDIT"
     };
     const char *ssid = LAB_SSIDS[seq % 3];
     size_t slen = strlen(ssid);
@@ -399,14 +403,18 @@ static void apply_radio_locked(bool ap_mode)
         esp_wifi_set_mode(WIFI_MODE_AP);
         wifi_config_t ap;
         memset(&ap, 0, sizeof(ap));
-        strncpy((char *)ap.ap.ssid, "SCALEWATCH", sizeof(ap.ap.ssid) - 1);
-        ap.ap.ssid_len        = 13;
+        /* WPA2 with a per-device passphrase (shown on SYSTEM screen): the web deck can
+         * toggle radios and beacons, so it must not be an open network. */
+        strncpy((char *)ap.ap.ssid, RF_AP_SSID, sizeof(ap.ap.ssid) - 1);
+        ap.ap.ssid_len        = (uint8_t)strlen(RF_AP_SSID);
+        strncpy((char *)ap.ap.password, s_ap_pass, sizeof(ap.ap.password) - 1);
         ap.ap.channel         = 6;
         ap.ap.max_connection  = 4;
         ap.ap.beacon_interval = 100;
         ap.ap.dtim_period     = 1;
         ap.ap.csa_count       = 3;
-        ap.ap.authmode        = WIFI_AUTH_OPEN;
+        ap.ap.authmode        = WIFI_AUTH_WPA2_PSK;
+        ap.ap.pmf_cfg.capable = true;
         esp_wifi_set_config(WIFI_IF_AP, &ap);
         esp_wifi_start();
         esp_wifi_set_max_tx_power(56);
@@ -419,7 +427,7 @@ static void apply_radio_locked(bool ap_mode)
             s_st.csi_active = false;
             xSemaphoreGive(s_mtx);
         }
-        ESP_LOGI(TAG, "Mode -> OPEN WEB DECK AP (SCALEWATCH @ http://192.168.4.1)");
+        ESP_LOGI(TAG, "Mode -> WEB DECK AP (%s / %s @ http://192.168.4.1)", RF_AP_SSID, s_ap_pass);
     } else {
         esp_wifi_set_mode(WIFI_MODE_STA);
         esp_wifi_start();
@@ -509,6 +517,14 @@ static void rf_task(void *arg)
         tick++;
         uint64_t now = now_ms();
 
+        /* 0. Pending Sentinel <-> Web Deck AP switch (requested from UI / web) */
+        if (s_ap_req >= 0 && xSemaphoreTake(s_radio_mtx, pdMS_TO_TICKS(200)) == pdTRUE) {
+            bool want = (s_ap_req == 1);
+            s_ap_req = -1;
+            apply_radio_locked(want);
+            xSemaphoreGive(s_radio_mtx);
+        }
+
         /* 1. Dual-band Wi-Fi scan in Sentinel Mode (or on-demand) */
         bool do_scan = false;
         if (s_scan_req) { s_scan_req = false; do_scan = true; }
@@ -527,9 +543,10 @@ static void rf_task(void *arg)
 
         /* 2. Authorized DUAT Beacon IDS Lab (only when armed + Sentinel Mode) */
         if (s_st.beacon_lab_active && g_cfg.lab_audit_armed && !s_st.ap_running) {
-            for (int k = 0; k < 3; k++) {
-                send_lab_beacon(tick * 3 + k);
-                s_st.beacon_lab_tx++;
+            for (int k = 0; k < 3; k++) send_lab_beacon(tick * 3 + k);
+            if (xSemaphoreTake(s_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
+                s_st.beacon_lab_tx += 3;
+                xSemaphoreGive(s_mtx);
             }
         }
 
@@ -604,7 +621,8 @@ static void rf_task(void *arg)
             evaluate_scales_locked(now);
             xSemaphoreGive(s_mtx);
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        /* 1 s tick, woken early by AP/scan requests */
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
     }
 }
 
@@ -636,8 +654,12 @@ esp_err_t rf_scales_init(void)
     }
 #endif
 
+    uint8_t mac[6] = {0};
+    esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
+    snprintf(s_ap_pass, sizeof(s_ap_pass), "obsidia-%02x%02x", mac[4], mac[5]);
+
     apply_radio_locked(g_cfg.ap_enabled != 0);
-    xTaskCreate(rf_task, "rf_scales", 8192, NULL, 5, NULL);
+    xTaskCreate(rf_task, "rf_scales", 8192, NULL, 5, &s_rf_task);
     return ESP_OK;
 }
 
@@ -652,14 +674,18 @@ void rf_scales_get_state(rf_state_t *out)
 
 void rf_scales_set_ap(bool enable)
 {
+    /* Never block the caller (UI loop / HTTP handler): abort any running scan and let
+     * rf_task perform the radio reconfiguration on its next wake-up. */
     g_cfg.ap_enabled = enable ? 1 : 0;
     scales_cfg_save(&g_cfg);
+    s_ap_req = enable ? 1 : 0;
     esp_wifi_scan_stop();
-    if (s_radio_mtx && xSemaphoreTake(s_radio_mtx, pdMS_TO_TICKS(2500)) == pdTRUE) {
-        apply_radio_locked(enable);
-        xSemaphoreGive(s_radio_mtx);
-    }
+    if (s_rf_task) xTaskNotifyGive(s_rf_task);
 }
+
+bool rf_scales_ap_pending(void) { return s_ap_req >= 0; }
+const char *rf_scales_ap_ssid(void) { return RF_AP_SSID; }
+const char *rf_scales_ap_password(void) { return s_ap_pass; }
 
 void rf_scales_csi_toggle(void)
 {
@@ -713,7 +739,7 @@ void rf_scales_toggle_beacon_lab(void)
     }
 }
 
-void rf_scales_request_scan(void) { s_scan_req = true; }
+void rf_scales_request_scan(void) { s_scan_req = true; if (s_rf_task) xTaskNotifyGive(s_rf_task); }
 
 void rf_scales_set_sd_info(bool mounted, uint32_t records)
 {

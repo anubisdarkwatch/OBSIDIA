@@ -1,6 +1,6 @@
 {
-  "name": "OBSIDIA v2.2 — M5Stack StickS3",
-  "version": "1.0.0",
+  "name": "OBSIDIA v2.3 — M5Stack StickS3",
+  "version": "2.3.0",
   "new_install_prompt_erase": true,
   "builds": [
     {

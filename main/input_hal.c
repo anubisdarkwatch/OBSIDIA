@@ -235,6 +235,25 @@ void *input_hal_get_i2c_bus(void)
 #endif
 }
 
+#if BOARD_TOUCH_TYPE == TOUCH_GT911
+/* Finger-up gesture: horizontal swipe = card left/right, vertical swipe = list scroll, else tap */
+static input_event_t gt_classify(int16_t sx, int16_t sy, int16_t lx, int16_t ly)
+{
+    input_event_t ev = { .type = IN_NONE };
+    int dx = lx - sx, dy = ly - sy;
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    if (adx >= 38 && adx >= ady) {
+        ev.type = (dx < 0) ? IN_SWIPE_LEFT : IN_SWIPE_RIGHT;
+    } else if (ady >= 30) {
+        ev.type = (dy < 0) ? IN_DOWN : IN_UP;   /* finger up = content scrolls down */
+    } else {
+        ev.type = IN_TAP;
+        ev.x = lx; ev.y = ly;
+    }
+    return ev;
+}
+#endif
+
 input_event_t input_hal_poll(uint32_t now_ms)
 {
     input_event_t ev = { .type = IN_NONE };
@@ -252,6 +271,11 @@ input_event_t input_hal_poll(uint32_t now_ms)
     } else if (!a_now && a_prev && !a_long && (now_ms - a_down) >= 28) {
         a_clicks++; a_up = now_ms;
     }
+#if BOARD_HAS_TRACKBALL
+    /* T-Deck trackball click: act immediately (no double-click wait), hold = back */
+    if (ev.type == IN_HOLD) ev.type = IN_HOME;
+    if (!a_now && a_clicks > 0 && ev.type == IN_NONE) { a_clicks = 0; ev.type = IN_ACTION; }
+#endif
     if (!a_now && a_clicks > 0 && ev.type == IN_NONE) {
         if (a_clicks >= 2) { a_clicks = 0; ev.type = IN_ACTION; }
         else if ((now_ms - a_up) >= 230) {
@@ -286,8 +310,8 @@ input_event_t input_hal_poll(uint32_t now_ms)
     if (now_ms > tb_cool) {
         if (r != tb_r_p) { tb_cool = now_ms + 160; ev.type = IN_NEXT; }
         else if (l != tb_l_p) { tb_cool = now_ms + 160; ev.type = IN_PREV; }
-        else if (u != tb_u_p) { tb_cool = now_ms + 160; ev.type = IN_HOME; }
-        else if (d != tb_d_p) { tb_cool = now_ms + 160; ev.type = IN_ACTION; }
+        else if (u != tb_u_p) { tb_cool = now_ms + 120; ev.type = IN_UP; }
+        else if (d != tb_d_p) { tb_cool = now_ms + 120; ev.type = IN_DOWN; }
     }
     tb_l_p = l; tb_r_p = r; tb_u_p = u; tb_d_p = d;
     if (ev.type != IN_NONE) return ev;
@@ -320,6 +344,10 @@ input_event_t input_hal_poll(uint32_t now_ms)
                 if (rx > 150 && rx < 3950 && ry > 150 && ry < 3950) {
                     int16_t sx = (int16_t)(((int32_t)(rx - 220) * SCREEN_W) / 3600);
                     int16_t sy = (int16_t)(((int32_t)(ry - 240) * SCREEN_H) / 3550);
+                    if (g_cfg.rotation_flip) {   /* keep touch aligned with FLIP 180 */
+                        sx = (int16_t)(SCREEN_W - 1 - sx);
+                        sy = (int16_t)(SCREEN_H - 1 - sy);
+                    }
                     if (sx < 0) sx = 0;
                     if (sx >= SCREEN_W) sx = SCREEN_W - 1;
                     if (sy < 0) sy = 0;
@@ -379,34 +407,18 @@ input_event_t input_hal_poll(uint32_t now_ms)
                 }
             } else if (gt_down) {
                 /* Finger lifted cleanly */
-                int16_t dx = gt_lx - gt_sx;
                 gt_down = false;
                 gt_cool = now_ms + 160;
-                if (dx <= -38) {
-                    ev.type = IN_SWIPE_LEFT;
-                } else if (dx >= 38) {
-                    ev.type = IN_SWIPE_RIGHT;
-                } else {
-                    ev.type = IN_TAP;
-                    ev.x = gt_lx; ev.y = gt_ly;
-                }
+                ev = gt_classify(gt_sx, gt_sy, gt_lx, gt_ly);
             }
             uint8_t clr[3] = { 0x81, 0x4E, 0x00 };
             i2c_master_transmit(s_gt911_dev, clr, 3, 40);
             if (ev.type != IN_NONE) return ev;
         } else if (gt_down && (now_ms - gt_last_touch_ms) > 140) {
             /* Release timeout fallback if controller stops sending 0-point frame */
-            int16_t dx = gt_lx - gt_sx;
             gt_down = false;
             gt_cool = now_ms + 160;
-            if (dx <= -38) {
-                ev.type = IN_SWIPE_LEFT;
-            } else if (dx >= 38) {
-                ev.type = IN_SWIPE_RIGHT;
-            } else {
-                ev.type = IN_TAP;
-                ev.x = gt_lx; ev.y = gt_ly;
-            }
+            ev = gt_classify(gt_sx, gt_sy, gt_lx, gt_ly);
             return ev;
         }
     }

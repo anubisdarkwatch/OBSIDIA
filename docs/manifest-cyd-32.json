@@ -1,6 +1,6 @@
 {
-  "name": "OBSIDIA v2.2 — CYD 3.2\" Cap (ESP32-2432S032 V1.2)",
-  "version": "1.0.0",
+  "name": "OBSIDIA v2.3 — CYD 3.2\" Cap (ESP32-2432S032 V1.2)",
+  "version": "2.3.0",
   "new_install_prompt_erase": true,
   "builds": [
     {

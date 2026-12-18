@@ -22,7 +22,9 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
    - **TrackID Setlist & Beat-Commander Mesh:** One-tap MicroSD setlist bookmarks + ESP-NOW wireless beat sync.
 4. **LoRa Mesh — Off-Grid Dual-Mode (`Emerald`)**
    - **Meshtastic + MeshCore (`SX1262`):** Time-sliced **`BOTH`** mode or dedicated **`MESHTASTIC`** (US 915 LongFast `906.875 MHz`, SF11, BW250, AES-128-CTR) and **`MESHCORE`** (US `910.525 MHz`, SF7, BW62.5).
-   - Live node discovery, RSSI/SNR, 915 MHz noise floor, and direct **T-Deck QWERTY** public chat TX.
+   - Decodes Meshtastic text + NodeInfo names (default-key LongFast) and MeshCore adverts + public-channel group text (AES-128 + HMAC verified), with duplicate suppression across relays.
+   - Node list with names, hop count, RSSI/SNR and last-heard age; chat history with your own sent messages.
+   - **T-Deck QWERTY** or web-deck chat TX on Meshtastic, MeshCore, or both (in `BOTH` mode a message goes out on each network).
 
 ---
 
@@ -30,7 +32,7 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 
 | Target | Chip | Display | Status |
 | :--- | :--- | :--- | :--- |
-| **LilyGo T-Deck / Plus** (`tdeck`) | ESP32-S3 | 320×240 ST7789 + GT911 Touch + QWERTY + Trackball + SX1262 LoRa + ES7210 Mic | **Flagship OBSIDIA v2.2** |
+| **LilyGo T-Deck / Plus** (`tdeck`) | ESP32-S3 | 320×240 ST7789 + GT911 Touch + QWERTY + Trackball + SX1262 LoRa + ES7210 Mic | **Flagship OBSIDIA v2.3** |
 | **Amazon Echo Show 5 2nd Gen** (`echo-show-5/`) | MT8163 (Android) | 960×480 Widescreen + Far-Field Mic + BLE + Wi-Fi + T-Deck Bridge | **Android Kiosk Launcher** |
 | **LilyGo T-Dongle-C5** (`tdongle-c5`) | ESP32-C5 | 160×80 ST7735S + 5 GHz + 802.15.4 + SD | Supported |
 | **M5Stack StickS3** (`sticks3`) | ESP32-S3 | 240×135 ST7789 + M5PM1 + BMI270 Gyro + ES8311 Mic | Supported |
@@ -40,7 +42,32 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 
 ---
 
+## Controls (320×240 deck boards)
+
+| Input | Home / tool carousel | Inside a tool |
+| :--- | :--- | :--- |
+| Trackball left/right, swipe, `a`/`d` | Change pillar / tool | Adjust value (SYSTEM), set key (DJ deck) |
+| Trackball up/down, vertical swipe, `w`/`s` | Down opens, up goes back | Scroll lists / move SYSTEM cursor; up at the top goes back |
+| Trackball click, tap, `Enter` | Open | Primary action (arm CSI, bookmark, tap tempo, send…) |
+| Trackball hold, `Esc`, top-left tap | Back | Back |
+| `1`–`5` | Jump to pillar | — |
+
+The **SYSTEM** pillar holds Web AP, brightness, LED aura, 180° rotation, CSI sensitivity and the RF demo simulator; settings persist in NVS.
+
+## Web Command Deck
+
+Turn on **WEB DECK AP** in SYSTEM (hold the button on compact boards). The board starts a **WPA2** access point:
+
+- SSID `OBSIDIA`, password `obsidia-xxxx` (unique per device, shown on the SYSTEM screen)
+- Open `http://192.168.4.1` (a captive-portal DNS redirects most phones automatically)
+
+The deck shows threat score, audio engine, LoRa chat (send from the phone), LoRa nodes, the BLE watchlist and the Wi-Fi AP table, plus remote buttons and a phone-mic audio bridge. JSON is at `/api/state`; commands are `GET /api/cmd?…` and `GET /api/lora?t=<text>`.
+
+---
+
 ## Quick Build & Flash (ESP-IDF v6.1)
+
+Windows (PowerShell):
 
 ```powershell
 # Build for LilyGo T-Deck
@@ -49,6 +76,23 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 # Flash to COM port (e.g. COM15)
 .\flash_board.ps1 -Board tdeck -Port COM15
 ```
+
+Linux / macOS:
+
+```bash
+. $IDF_PATH/export.sh
+./build_all.sh              # all boards -> docs/firmware/scalewatch-<board>-merged.bin
+./build_all.sh tdeck        # one board
+esptool.py --chip esp32s3 -p /dev/ttyACM0 write_flash 0x0 docs/firmware/scalewatch-tdeck-merged.bin
+```
+
+Host-side crypto self-test (AES-128 / SHA-256 / HMAC vectors used by the LoRa decoders):
+
+```bash
+cc -O2 -Imain tools/test_crypto.c main/obsidia_crypto.c -o test_crypto && ./test_crypto
+```
+
+GitHub Actions builds every board on each push and pull request and uploads the merged images as artifacts.
 
 ### Echo Show 5 (`cronos`) Companion App
 See [`echo-show-5/`](echo-show-5/) for the 60 FPS `960×480` Android Home Launcher (`MainActivity.java`, `deploy_echo.ps1`, and browser-previewable `app/src/main/assets/www/index.html`).

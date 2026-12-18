@@ -12,6 +12,7 @@
 
 void obsidia_ui_init(void);
 void obsidia_ui_play_boot(void);
+uint8_t obsidia_ui_active_pillar(void);   /* LED aura: 0 home, 1 blue, 2 audio, 3 red */
 void obsidia_ui_handle_input(const input_event_t *ev);
 void obsidia_ui_render(const rf_state_t *rf, const freq_state_t *fq,
                        const lora_state_t *lr, uint32_t now_ms);
