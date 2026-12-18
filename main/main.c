@@ -46,7 +46,7 @@ void app_main(void)
     ESP_ERROR_CHECK(input_hal_init());
     imu_hal_init();
 
-#if defined(CONFIG_SCALES_BOARD_TDECK)
+#if BOARD_TIER == TIER_DECK
     obsidia_ui_init();
     obsidia_ui_play_boot();
 #else
@@ -70,7 +70,7 @@ void app_main(void)
         input_event_t ev = input_hal_poll(now_ms);
         imu_state_t imu = imu_hal_poll(now_ms);
 
-#if defined(CONFIG_SCALES_BOARD_TDECK)
+#if BOARD_TIER == TIER_DECK
         (void)imu;
         if (ev.type != IN_NONE) {
             obsidia_ui_handle_input(&ev);
@@ -86,7 +86,7 @@ void app_main(void)
         freq_engine_get_state(&s_fq);
         lora_mesh_get_state(&s_lr);
 
-#if defined(CONFIG_SCALES_BOARD_TDECK)
+#if BOARD_TIER == TIER_DECK
         obsidia_ui_render(&s_rf, &s_fq, &s_lr, now_ms);
 #else
         scales_ui_render(&s_rf, &s_fq, now_ms);

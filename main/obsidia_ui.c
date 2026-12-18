@@ -846,7 +846,9 @@ static void draw_system(const rf_state_t *rf, const lora_state_t *lr)
                 spr_icon_anubis_lg.rgb565, spr_icon_anubis_lg.alpha4);
     gfx_rtext(89, 43, "OBSIDIA", OB_CRIMSON, RFONT_LG);
     gfx_rtext(88, 42, "OBSIDIA", OB_TEXT, RFONT_LG);
-    gfx_rtext(88, 69, "CYBER-OS v2.2 // T-DECK", OB_GOLD, RFONT_SM);
+    char bver[40];
+    snprintf(bver, sizeof(bver), "v2.2 // %s", BOARD_NAME);
+    gfx_rtext(88, 69, bver, OB_GOLD, RFONT_SM);
     char up[36];
     snprintf(up, sizeof(up), "SD:%s // LORA:%s",
              (rf && rf->sd_mounted) ? "OK" : "NONE",
