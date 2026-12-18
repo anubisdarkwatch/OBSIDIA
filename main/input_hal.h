@@ -19,6 +19,8 @@ typedef enum {
     IN_SWIPE_LEFT,  /* Touchscreen swipe left (next card) */
     IN_SWIPE_RIGHT, /* Touchscreen swipe right (prev card) */
     IN_KEY,         /* Physical QWERTY character (T-Deck) */
+    IN_UP,          /* Trackball up / swipe down: scroll list up */
+    IN_DOWN,        /* Trackball down / swipe up: scroll list down */
 } input_type_t;
 
 typedef struct {

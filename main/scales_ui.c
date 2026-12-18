@@ -693,6 +693,7 @@ static void draw_freq_scales(const render_ctx_t *c)
     draw_chrome(c, "MERET // CAMELOT & PIANO", acc, true);
     int top_y = (BOARD_TIER == TIER_DECK) ? 26 : 14;
     int bot_y = (BOARD_TIER == TIER_DECK) ? SCREEN_H - 28 : SCREEN_H - 2;
+    (void)bot_y;
 
     uint8_t m1, p1, rel;
     freq_harmonic_neighbors(c->fq->camelot_idx, &m1, &p1, &rel);
@@ -887,13 +888,18 @@ static void draw_system(const render_ctx_t *c)
     int top_y = (BOARD_TIER == TIER_DECK) ? 26 : 14;
     int bot_y = (BOARD_TIER == TIER_DECK) ? SCREEN_H - 28 : SCREEN_H - 2;
     int h = bot_y - top_y;
+    (void)h;
 
 #if BOARD_TIER == TIER_DECK
     /* Top Info Card */
     gfx_glass_card(8, top_y + 2, 304, 102, COL_GOLD, c->rf->ap_running);
     gfx_printf(16, top_y + 10, COL_CYAN_GLOW,   1, "BOARD : %s", BOARD_NAME);
-    gfx_printf(16, top_y + 26, c->rf->ap_running ? COL_GREEN : COL_BONE, 1,
-               "RADIO : %s", c->rf->ap_running ? "OPEN AP 'SCALEWATCH' 192.168.4.1" : "SENTINEL + BEAT MESH");
+    if (c->rf->ap_running) {
+        gfx_printf(16, top_y + 26, COL_GREEN, 1, "WI-FI : %s / %s",
+                   rf_scales_ap_ssid(), rf_scales_ap_password());
+    } else {
+        gfx_printf(16, top_y + 26, COL_BONE, 1, "RADIO : SENTINEL + BEAT MESH");
+    }
     gfx_printf(16, top_y + 42, COL_GOLD_BRIGHT, 1, "AURA  : %s", scales_aura_name(g_cfg.aura_mode));
     gfx_printf(16, top_y + 58, COL_CRIMSON_GLOW,1, "DEMO  : %s", rf_scales_sim_name(c->rf->sim_mode));
     gfx_printf(16, top_y + 74, COL_ASH,         1, "SD    : %s (%lu REC)   MESH RX: %lu",
@@ -918,8 +924,11 @@ static void draw_system(const render_ctx_t *c)
     int sp = 11;
     gfx_glass_card(4, top_y + 2, SCREEN_W - 8, h - 4, COL_GOLD, c->rf->ap_running);
     gfx_printf(10, top_y + 8,          COL_CYAN,        1, "BOARD: %s", BOARD_NAME);
-    gfx_printf(10, top_y + 8 + sp,     c->rf->ap_running ? COL_GREEN : COL_BONE, 1,
-               "WEB  : %s", c->rf->ap_running ? "192.168.4.1 OPEN" : "SENTINEL+MESH");
+    if (c->rf->ap_running) {
+        gfx_printf(10, top_y + 8 + sp, COL_GREEN, 1, "WIFI : %s", rf_scales_ap_password());
+    } else {
+        gfx_printf(10, top_y + 8 + sp, COL_BONE, 1, "WEB  : SENTINEL+MESH");
+    }
     gfx_printf(10, top_y + 8 + sp * 2, COL_GOLD_BRIGHT, 1, "AURA : %s", scales_aura_name(g_cfg.aura_mode));
     gfx_printf(10, top_y + 8 + sp * 3, COL_CRIMSON_GLOW,1, "SIM  : %s", rf_scales_sim_name(c->rf->sim_mode));
     if (h > 64) {
@@ -950,7 +959,7 @@ static void draw_popup_overlay(void)
     if (s_popup == POPUP_CONFIRM_LAB) {
         gfx_text_center(160, my + 10, "DUAT // AUTHORIZED LAB CHECK", COL_CRIMSON_GLOW, 1);
         gfx_text(mx + 14, my + 38, "IDS Beacon Lab transmits benign", COL_BONE, 1);
-        gfx_text(mx + 14, my + 52, "test SSIDs (SCALEWATCH-IDS-LAB)", COL_BONE, 1);
+        gfx_text(mx + 14, my + 52, "test SSIDs (OBSIDIA-LAB)", COL_BONE, 1);
         gfx_text(mx + 14, my + 66, "to verify your Blue Team sensors.", COL_BONE, 1);
         gfx_text(mx + 14, my + 90, "Use ONLY on networks & gear you", COL_GOLD_BRIGHT, 1);
         gfx_text(mx + 14, my + 104, "own or have permission to test.", COL_GOLD_BRIGHT, 1);
@@ -1030,8 +1039,8 @@ static void draw_popup_overlay(void)
             break;
         default:
             hdr = "GUIDE // SYSTEM DECK";
-            lines[0] = "OPEN AP: Starts open 'SCALEWATCH'";
-            lines[1] = "  Wi-Fi at http://192.168.4.1";
+            lines[0] = "OPEN AP: Wi-Fi 'OBSIDIA' (WPA2,";
+            lines[1] = "  pass on SYSTEM) 192.168.4.1";
             lines[2] = "LED AURA: Cycles RGB light modes.";
             lines[3] = "CYCLE SIM: Runs demo alerts so";
             lines[4] = "  you can preview every threat UI.";
@@ -1053,7 +1062,7 @@ static void draw_popup_overlay(void)
     gfx_glass_card(mx, my, mw, mh, COL_GOLD_BRIGHT, true);
     gfx_text_center(SCREEN_W / 2, my + 6, "SCALEWATCH GUIDE", COL_GOLD_BRIGHT, 1);
     gfx_text(mx + 8, my + 20, "1x: NEXT  2x: ACTION", COL_BONE, 1);
-    gfx_text(mx + 8, my + 34, "HOLD: OPEN AP 192.168.4.1", COL_CYAN, 1);
+    gfx_text(mx + 8, my + 34, "HOLD: WEB AP 192.168.4.1", COL_CYAN, 1);
     gfx_text_center(SCREEN_W / 2, my + mh - 14, "[PRESS TO CLOSE]", COL_GOLD_BRIGHT, 1);
 #endif
 }
@@ -1140,7 +1149,7 @@ void scales_ui_handle_input(const input_event_t *ev)
     if (ev->type == IN_HOLD) {
         bool next_ap = !g_cfg.ap_enabled;
         rf_scales_set_ap(next_ap);
-        scales_ui_toast(next_ap ? "OPEN AP: SCALEWATCH" : "SENTINEL+MESH", 1400);
+        scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL+MESH", 1400);
         return;
     }
     if (ev->type == IN_KEY) {
@@ -1286,7 +1295,7 @@ void scales_ui_handle_input(const input_event_t *ev)
             } else if (ev->x >= 190 && ev->y >= 142 && ev->y < 172) {
                 bool next_ap = !g_cfg.ap_enabled;
                 rf_scales_set_ap(next_ap);
-                scales_ui_toast(next_ap ? "OPEN AP: SCALEWATCH" : "SENTINEL+MESH", 1200);
+                scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL+MESH", 1200);
             } else if (ev->x >= 190 && ev->y >= 172) {
                 s_popup = POPUP_HELP;
             }
@@ -1310,7 +1319,7 @@ void scales_ui_handle_input(const input_event_t *ev)
                 if (idx == 0) {
                     bool next_ap = !g_cfg.ap_enabled;
                     rf_scales_set_ap(next_ap);
-                    scales_ui_toast(next_ap ? "OPEN AP: SCALEWATCH" : "SENTINEL+MESH", 1200);
+                    scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL+MESH", 1200);
                 } else if (idx == 1) {
                     g_cfg.aura_mode = (uint8_t)((g_cfg.aura_mode + 1) % AURA_COUNT);
                     scales_cfg_save(&g_cfg);

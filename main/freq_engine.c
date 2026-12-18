@@ -317,7 +317,17 @@ static void freq_dsp_task(void *arg)
     init_mic_codec();
     static int16_t pcm[256];
     static float   xf[256];
-    /* Base octave C3..B3 (130.81..246.94 Hz) + C4..B4 for crisp musical pitch lock */
+    /* Chroma analysis runs on a 2048-sample (128 ms) Hann-windowed history: 7.8 Hz bin
+     * width, enough to separate semitones from C4 upward (a 256-sample frame cannot:
+     * 62.5 Hz resolution smeared every note of the C3 octave into its neighbours). */
+#define CHROMA_N 2048
+    static int16_t ring[CHROMA_N];
+    static float   hann[CHROMA_N];
+    static float   wbuf[CHROMA_N];
+    static int     ring_pos = 0;
+    static bool    ring_full = false;
+    for (int i = 0; i < CHROMA_N; i++) hann[i] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * (float)i / (float)(CHROMA_N - 1));
+    /* Reference octave C3..B3; analysed at x2 (C4) and x4 (C5) */
     static const float NOTE_HZ[12] = {
         130.81f,138.59f,146.83f,155.56f,164.81f,174.61f,
         185.00f,196.00f,207.65f,220.00f,233.08f,246.94f
@@ -344,7 +354,10 @@ static void freq_dsp_task(void *arg)
                     float v = (float)pcm[i] / 32768.0f;
                     xf[i] = v;
                     rms_acc += v * v;
+                    ring[ring_pos] = pcm[i];
+                    ring_pos = (ring_pos + 1) % CHROMA_N;
                 }
+                if (ring_pos < 256) ring_full = true;
                 float rms = sqrtf(rms_acc / 256.0f);
                 float spl_val = fminf(100.0f, rms * 420.0f);
 
@@ -377,12 +390,23 @@ static void freq_dsp_task(void *arg)
                 }
                 energy_slow = energy_slow * 0.97f + spl_val * 0.03f;
 
-                /* Chromagram (every 3rd frame to keep CPU breezy) */
-                if ((loop % 3) == 0 && spl_val > 6.0f) {
+                /* Advance the beat clock between onsets (it previously stayed at 0,
+                 * which pinned beat_hit permanently on in mic mode). */
+                s_phase_f += (s_bpm_f / 60.0f) * dt;
+                while (s_phase_f >= 1.0f) s_phase_f -= 1.0f;
+
+                /* Chromagram (every 4th frame ~ 15 Hz, on the long windowed history) */
+                if (ring_full && (loop % 4) == 0 && spl_val > 6.0f) {
+                    float mean = 0.0f;
+                    for (int i = 0; i < CHROMA_N; i++) mean += (float)ring[(ring_pos + i) % CHROMA_N];
+                    mean /= (float)CHROMA_N;
+                    for (int i = 0; i < CHROMA_N; i++) {
+                        wbuf[i] = ((float)ring[(ring_pos + i) % CHROMA_N] - mean) * (1.0f / 32768.0f) * hann[i];
+                    }
                     for (int n = 0; n < 12; n++) {
-                        float c = goertzel_mag(xf, 256, NOTE_HZ[n])
-                                + goertzel_mag(xf, 256, NOTE_HZ[n] * 2.0f) * 0.85f;
-                        s_chroma_ema[n] = s_chroma_ema[n] * 0.86f + c * 0.14f;
+                        float c = goertzel_mag(wbuf, CHROMA_N, NOTE_HZ[n] * 2.0f)
+                                + goertzel_mag(wbuf, CHROMA_N, NOTE_HZ[n] * 4.0f) * 0.8f;
+                        s_chroma_ema[n] = s_chroma_ema[n] * 0.80f + c * 0.20f * 2.0f; /* ~same scale as before */
                     }
                 }
 
@@ -397,6 +421,7 @@ static void freq_dsp_task(void *arg)
                     s_st.spl         = (uint8_t)spl_val;
                     s_st.energy      = (uint8_t)fminf(100.0f, bass_e * 0.8f + spl_val * 0.4f);
                     s_st.beat_hit    = onset || (s_phase_f < 0.14f);
+                    s_st.beat_phase  = (uint8_t)(s_phase_f * 255.0f);
                     s_st.drop_now    = (now < s_drop_until_ms);
                     s_st.camelot_idx = k_idx;
                     s_st.key_conf    = k_conf;
@@ -463,7 +488,7 @@ esp_err_t freq_engine_init(void)
     s_st.scale_mask  = freq_scale_mask_for_key(7);
     s_st.phrase      = PHRASE_GROOVE;
 
-    xTaskCreate(freq_dsp_task, "freq_dsp", 6144, NULL, 5, NULL);
+    xTaskCreate(freq_dsp_task, "freq_dsp", 8192, NULL, 5, NULL);
     return ESP_OK;
 }
 

@@ -2,10 +2,12 @@
 #include "boards/board_hal.h"
 #include "freq_engine.h"
 #include "gfx_engine.h"
+#include "lora_mesh.h"
 #include "rf_scales.h"
 #include "scales_cfg.h"
 #include "scales_ui.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,58 +22,141 @@ static const char *TAG = "WEB_OS";
 static const char HTML_PAGE[] =
 "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-"<title>ANUBIS // SCALEWATCH Command Deck</title>"
+"<title>OBSIDIA Command Deck</title>"
 "<style>"
-":root{--bg:#070103;--c:#13050a;--b:#4a0d1b;--red:#ff1133;--glow:#ff4466;--gold:#e2aa24;--cyan:#00d4ff;--vio:#a030ff;--ok:#00e676;--txt:#f0e6e8;--ash:#9a7e85}"
-"*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 0,#25050d,var(--bg) 65%);color:var(--txt);font:13px/1.45 ui-monospace,Consolas,monospace;padding:12px}"
-".w{max-width:960px;margin:0 auto}.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--red);padding-bottom:8px;margin-bottom:12px}"
-".br{font-size:17px;font-weight:900;letter-spacing:.18em;color:var(--glow)}.sub{color:var(--gold);font-size:11px;letter-spacing:.14em}"
-".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:12px}"
-".card{background:var(--c);border:1px solid var(--b);padding:12px;border-radius:5px}"
-".card.blue{border-color:#007799}.card.freq{border-color:#7020bb}.card.red{border-color:#990a22}"
+":root{--bg:#000;--c:#0d0407;--b:#4a0d1b;--red:#ff143c;--glow:#ff4460;--gold:#ffd428;--cyan:#00f8ff;--vio:#d444ff;--ok:#00ff76;--txt:#fff;--ash:#ccd6e8}"
+"*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% 0,#25050d,var(--bg) 65%) fixed;min-height:100vh;color:var(--txt);font:13px/1.45 ui-monospace,Consolas,monospace;padding:12px}"
+".w{max-width:1080px;margin:0 auto}.hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--red);padding-bottom:8px;margin-bottom:12px;gap:8px;flex-wrap:wrap}"
+".br{font-size:18px;font-weight:900;letter-spacing:.22em;color:var(--glow)}.sub{color:var(--gold);font-size:11px;letter-spacing:.14em}"
+".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px;margin-bottom:12px}"
+".card{background:var(--c);border:1px solid var(--b);padding:12px;border-radius:5px;min-width:0}"
+".blue{border-color:#007799}.freq{border-color:#7020bb}.red{border-color:#990a22}.mesh{border-color:#00804a}"
 ".k{color:var(--ash);font-size:10px;letter-spacing:.14em;text-transform:uppercase}.v{font-size:24px;font-weight:800;margin:2px 0}"
 ".btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}"
-"button{background:#1d060c;color:var(--txt);border:1px solid var(--b);padding:6px 10px;font:inherit;font-size:11px;cursor:pointer;border-radius:3px}"
-"button:hover{border-color:var(--gold);color:var(--gold)}"
+"button,input{background:#1d060c;color:var(--txt);border:1px solid var(--b);padding:6px 10px;font:inherit;font-size:11px;border-radius:3px}"
+"button{cursor:pointer}button:hover{border-color:var(--gold);color:var(--gold)}button.on{border-color:var(--ok);color:var(--ok)}"
+"input{flex:1;min-width:0}table{width:100%;border-collapse:collapse;font-size:11px}td,th{padding:3px 4px;text-align:left;border-bottom:1px solid #2a0810;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}"
+"th{color:var(--ash);font-weight:400;letter-spacing:.1em}.al{color:var(--red)}.wn{color:var(--gold)}.mt{color:var(--cyan)}.mc{color:var(--gold)}.me{color:var(--ok)}"
+".scroll{max-height:260px;overflow:auto}.msg{border-bottom:1px solid #102a18;padding:4px 0}.hide{display:none}"
 "</style></head><body><div class='w'>"
-"<div class='hdr'><div><div class='br'>ANUBIS // SCALEWATCH</div>"
-"<div class='sub'>BLUE MA'AT &middot; MUSIC MERET &middot; RED DUAT</div></div>"
-"<div id='bd' class='sub'>CONNECTED</div></div>"
+"<div class='hdr'><div><div class='br'>OBSIDIA</div>"
+"<div class='sub'>BLUE TEAM &middot; RED LAB &middot; AUDIO &middot; LORA MESH</div></div>"
+"<div id='bd' class='sub'>CONNECTING...</div></div>"
 "<div class='grid'>"
-"<div class='card blue'><div class='k'>MA'AT Blue Team</div><div id='sc' class='v' style='color:var(--cyan)'>00</div><div id='rf' class='k'>2G:0 5G:0 BLE:0</div></div>"
-"<div class='card freq'><div class='k'>MERET Musical Scales</div><div id='fq' class='v' style='color:var(--gold)'>128 BPM 8A</div><div id='fqs' class='k'>TAP/REF</div></div>"
-"<div class='card red'><div class='k'>DUAT Red Lab</div><div id='du' class='v' style='color:var(--glow)'>0 OPEN</div><div id='dus' class='k'>PROBES:0</div></div>"
+"<div class='card blue'><div class='k'>Threat score</div><div id='sc' class='v' style='color:var(--cyan)'>--</div><div id='rf' class='k'></div><div id='ch' class='k wn'></div></div>"
+"<div class='card freq'><div class='k'>Audio engine</div><div id='fq' class='v' style='color:var(--gold)'>--</div><div id='fqs' class='k'></div></div>"
+"<div class='card red'><div class='k'>Red lab</div><div id='du' class='v' style='color:var(--glow)'>--</div><div id='dus' class='k'></div></div>"
+"<div class='card mesh'><div class='k'>LoRa mesh</div><div id='lr' class='v' style='color:var(--ok)'>--</div><div id='lrs' class='k'></div></div>"
 "</div>"
 "<div class='grid'>"
-"<div class='card freq'><div class='k'>DJ Phone-Mic Bridge &amp; TrackID</div>"
-"<div class='btns'><button id='micBtn' onclick='toggleMic()'>STREAM PHONE MIC -&gt; BOARD</button>"
-"<button onclick=\"cmd('tap=1')\">TAP TEMPO</button><button onclick=\"cmd('key=1')\">KEY +</button>"
+"<div class='card mesh'><div class='k'>LoRa chat (Meshtastic LongFast + MeshCore public)</div>"
+"<div class='btns'><button data-m='0' onclick=\"cmd('lmode=0')\">BOTH</button><button data-m='1' onclick=\"cmd('lmode=1')\">MESHTASTIC</button>"
+"<button data-m='2' onclick=\"cmd('lmode=2')\">MESHCORE</button><button data-m='3' onclick=\"cmd('lmode=3')\">OFF</button></div>"
+"<form class='btns' onsubmit='return sendMsg()'><input id='tx' maxlength='110' placeholder='message...' autocomplete='off'><button>SEND</button></form>"
+"<div id='msgs' class='scroll'></div></div>"
+"<div class='card mesh'><div class='k'>LoRa nodes heard</div><div class='scroll'><table><thead><tr><th>NET</th><th>NAME</th><th>RSSI</th><th>SNR</th><th>HOPS</th><th>AGE</th></tr></thead><tbody id='nodes'></tbody></table></div></div>"
+"</div>"
+"<div class='grid'>"
+"<div class='card blue'><div class='k'>BLE watchlist</div><div class='scroll'><table><thead><tr><th>KIND</th><th>LABEL</th><th>MAC</th><th>RSSI</th><th>SEEN</th></tr></thead><tbody id='ble'></tbody></table></div></div>"
+"<div class='card red'><div class='k'>Wi-Fi access points</div><div class='scroll'><table><thead><tr><th>SSID</th><th>CH</th><th>AUTH</th><th>RSSI</th><th>FLAGS</th></tr></thead><tbody id='aps'></tbody></table></div></div>"
+"</div>"
+"<div class='grid'>"
+"<div class='card freq'><div class='k'>DJ phone-mic bridge &amp; TrackID</div>"
+"<div class='btns'><button id='micBtn' onclick='toggleMic()'>STREAM PHONE MIC</button>"
+"<button onclick=\"cmd('tap=1')\">TAP TEMPO</button><button onclick=\"cmd('key=-1')\">KEY -</button><button onclick=\"cmd('key=1')\">KEY +</button>"
 "<button onclick=\"cmd('tag=1')\">TAG TRACKID</button></div></div>"
-"<div class='card'><div class='k'>Screen &amp; Pillar Remote</div>"
-"<div class='btns'><button onclick=\"cmd('scr=0')\">HOME</button><button onclick=\"cmd('scr=1')\">MA'AT RADAR</button>"
-"<button onclick=\"cmd('scr=2')\">SPEC+CSI</button><button onclick=\"cmd('scr=3')\">MERET WHEEL</button>"
-"<button onclick=\"cmd('scr=4')\">DUAT LAB</button><button onclick=\"cmd('scr=5')\">SYSTEM</button>"
-"<button onclick=\"cmd('sim=next')\">CYCLE SIM</button><button onclick=\"cmd('scan=1')\">SCAN 2G+5G</button>"
-"<button onclick=\"cmd('flip=1')\">FLIP 180</button></div></div>"
+"<div class='card'><div class='k'>Device</div>"
+"<div class='btns'><button onclick=\"cmd('sim=next')\">CYCLE SIM</button><button onclick=\"cmd('scan=1')\">SCAN 2G+5G</button>"
+"<button onclick=\"cmd('csi=1')\">ARM/DISARM CSI</button><button onclick=\"cmd('lab=1')\">LAB BEACON</button>"
+"<button onclick=\"cmd('aura=1')\">LED AURA</button><button onclick=\"cmd('flip=1')\">FLIP 180</button></div>"
+"<div id='scr' class='btns hide'><button onclick=\"cmd('scr=0')\">HOME</button><button onclick=\"cmd('scr=1')\">RADAR</button>"
+"<button onclick=\"cmd('scr=2')\">SPEC+CSI</button><button onclick=\"cmd('scr=3')\">WHEEL</button>"
+"<button onclick=\"cmd('scr=4')\">LAB</button><button onclick=\"cmd('scr=5')\">SYSTEM</button></div></div>"
 "</div></div><script>"
-"async function cmd(q){await fetch('/api/cmd?'+q);poll();}"
+"const $=i=>document.getElementById(i);"
+"const esc=s=>String(s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));"
+"const age=s=>s<60?s+'s':s<3600?(s/60|0)+'m':(s/3600|0)+'h';"
+"async function cmd(q){try{await fetch('/api/cmd?'+q);}catch(e){}poll();}"
+"async function sendMsg(){const t=$('tx');const v=t.value.trim();if(!v)return false;"
+"try{const r=await(await fetch('/api/lora?t='+encodeURIComponent(v))).json();if(r.ok)t.value='';else alert(r.err||'send failed');}catch(e){}poll();return false;}"
 "let micOn=false,ac,an,buf,tm;"
-"async function toggleMic(){if(micOn){micOn=false;clearInterval(tm);document.getElementById('micBtn').textContent='STREAM PHONE MIC -> BOARD';return;}"
+"async function toggleMic(){if(micOn){micOn=false;clearInterval(tm);$('micBtn').textContent='STREAM PHONE MIC';return;}"
 "try{const st=await navigator.mediaDevices.getUserMedia({audio:true});ac=new AudioContext();const src=ac.createMediaStreamSource(st);"
 "an=ac.createAnalyser();an.fftSize=512;src.connect(an);buf=new Uint8Array(an.frequencyBinCount);micOn=true;"
-"document.getElementById('micBtn').textContent='STOP PHONE MIC STREAM';"
-"tm=setInterval(()=>{an.getByteFrequencyData(buf);let eq=[];for(let i=0;i<12;i++){let v=Math.round(buf[i*4+2]*100/255);eq.push(v);}"
-"let eng=Math.round((eq[0]+eq[1]+eq[2])/3);fetch('/api/audio?e='+eng+'&s='+eng+'&eq='+eq.join(','));},180);}catch(e){alert('Mic needs HTTPS or localhost; Tap/Key works anywhere!');}}"
-"async function poll(){try{const d=await (await fetch('/api/state')).json();"
-"document.getElementById('bd').textContent=d.board+' // '+d.aura;"
-"document.getElementById('sc').textContent=String(d.score).padStart(2,'0');"
-"document.getElementById('rf').textContent='2G:'+d.ap2+' 5G:'+d.ap5+' BLE:'+d.ble+' TW:'+d.tw;"
-"document.getElementById('fq').textContent=(d.bpm/10).toFixed(0)+' BPM '+d.cam+' ('+d.key+')';"
-"document.getElementById('fqs').textContent=d.fsrc+' | '+d.phr+' | TAGS:'+d.tags;"
-"document.getElementById('du').textContent=d.open+' OPEN';"
-"document.getElementById('dus').textContent='PROBES:'+d.prb+' | LAB:'+(d.lab?'TX':'OFF');"
-"}catch(e){}}poll();setInterval(poll,1200);"
+"$('micBtn').textContent='STOP PHONE MIC';"
+"tm=setInterval(()=>{an.getByteFrequencyData(buf);let eq=[];for(let i=0;i<12;i++){eq.push(Math.round(buf[i*4+2]*100/255));}"
+"let eng=Math.round((eq[0]+eq[1]+eq[2])/3);fetch('/api/audio?e='+eng+'&s='+eng+'&eq='+eq.join(','));},180);}catch(e){alert('Phone mic needs HTTPS or localhost; tap tempo and key work anywhere.');}}"
+"const KIND=['BLE','AIRTAG','SMARTTAG','TILE','FMDN','FLIPPER','DRONE RID','FLOCK LPR','AXON','META RB'];"
+"const AUTH=['OPEN','WEP','WPA2','WPA3'];const NET=['MT','MC'];"
+"async function poll(){try{const d=await(await fetch('/api/state')).json();"
+"$('bd').textContent=d.board+' // AURA '+d.aura+' // UP '+age(d.up);"
+"$('sc').textContent=String(d.score).padStart(2,'0');"
+"$('rf').textContent='2G:'+d.ap2+' 5G:'+d.ap5+' BLE:'+d.ble+' TRK:'+d.trk+' TWIN:'+d.tw+' DEAUTH:'+d.dea+'/s';"
+"$('ch').textContent=d.chyron||'';"
+"$('fq').textContent=(d.bpm/10).toFixed(1)+' BPM '+d.cam+' ('+d.key+')';"
+"$('fqs').textContent=d.fsrc+' | '+d.phr+' | TAGS:'+d.tags;"
+"$('du').textContent=d.open+' OPEN';"
+"$('dus').textContent='PROBES:'+d.prb+' | LAB:'+(d.lab?'TX':'OFF')+' | CSI:'+(d.csi?'ARMED':'OFF');"
+"const L=d.lora;$('lr').textContent=L.hw?L.mode:'NO SX1262';"
+"$('lrs').textContent='MT:'+L.mt+' MC:'+L.mc+' DUP:'+L.dup+' TXFAIL:'+L.txf+' NOISE:'+L.noise+'dBm'+(L.busy?' | TX...':'');"
+"document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',+b.dataset.m===L.mi));"
+"$('msgs').innerHTML=L.msgs.map(m=>'<div class=msg><span class='+(m.o?'me':NET[m.n].toLowerCase())+'>'+(m.o?'TX':NET[m.n])+' '+esc(m.s)+'</span> <span class=k>'+(m.o?'':m.r+'dBm '+m.h+'hop ')+age(m.a)+'</span><br>'+esc(m.t)+'</div>').join('')||'<div class=k>no messages yet</div>';"
+"$('nodes').innerHTML=L.nodes.map(n=>'<tr><td class='+NET[n.n].toLowerCase()+'>'+NET[n.n]+'</td><td>'+esc(n.s)+'</td><td>'+n.r+'</td><td>'+n.q+'</td><td>'+n.h+'</td><td>'+age(n.a)+'</td></tr>').join('');"
+"$('ble').innerHTML=d.bl.map(b=>'<tr><td class='+(b.sh?'al':b.k?'wn':'')+'>'+(b.sh?'SHADOW ':'')+KIND[b.k]+'</td><td>'+esc(b.l)+'</td><td>'+b.m+'</td><td>'+b.r+'</td><td>'+b.c+'</td></tr>').join('');"
+"$('aps').innerHTML=d.al.map(a=>'<tr><td class='+(a.tw?'al':'')+'>'+(a.s?esc(a.s):'<i class=k>hidden</i>')+'</td><td>'+a.c+(a.b?' 5G':'')+'</td><td class='+(a.u<2?'al':'')+'>'+AUTH[a.u]+'</td><td>'+a.r+'</td><td>'+(a.tw?'TWIN ':'')+(a.x?'AX':'')+'</td></tr>').join('');"
+"$('scr').classList.toggle('hide',!!d.deck);"
+"}catch(e){$('bd').textContent='OFFLINE';}}poll();setInterval(poll,1500);"
 "</script></body></html>";
+
+/* ---- chunked JSON writer ------------------------------------------------ */
+typedef struct {
+    httpd_req_t *req;
+    char         buf[768];
+    size_t       len;
+    esp_err_t    err;
+} jw_t;
+
+static void jw_flush(jw_t *w)
+{
+    if (w->len && w->err == ESP_OK) w->err = httpd_resp_send_chunk(w->req, w->buf, w->len);
+    w->len = 0;
+}
+
+static void jw_raw(jw_t *w, const char *s, size_t n)
+{
+    while (n > 0) {
+        if (w->len == sizeof(w->buf)) jw_flush(w);
+        size_t room = sizeof(w->buf) - w->len;
+        size_t c = n < room ? n : room;
+        memcpy(w->buf + w->len, s, c);
+        w->len += c; s += c; n -= c;
+    }
+}
+
+static void jw_printf(jw_t *w, const char *fmt, ...)
+{
+    char tmp[256];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n >= (int)sizeof(tmp)) n = sizeof(tmp) - 1;
+    jw_raw(w, tmp, (size_t)n);
+}
+
+/* Emit a quoted, escaped JSON string; non-printable / non-ASCII bytes become '?' */
+static void jw_str(jw_t *w, const char *s)
+{
+    jw_raw(w, "\"", 1);
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { char e[2] = { '\\', (char)c }; jw_raw(w, e, 2); }
+        else if (c < 0x20 || c > 0x7E) jw_raw(w, "?", 1);
+        else jw_raw(w, (const char *)&c, 1);
+    }
+    jw_raw(w, "\"", 1);
+}
 
 static esp_err_t h_root(httpd_req_t *r)
 {
@@ -85,39 +170,122 @@ static esp_err_t h_404(httpd_req_t *r, httpd_err_code_t e)
     (void)e;
     httpd_resp_set_status(r, "302 Temporary Redirect");
     httpd_resp_set_hdr(r, "Location", "http://192.168.4.1/");
-    return httpd_resp_send(r, "Redirecting to ANUBIS // SCALEWATCH", HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(r, "Redirecting to OBSIDIA", HTTPD_RESP_USE_STRLEN);
 }
+
+/* httpd runs handlers on a single task, so these snapshots can be static */
+static rf_state_t   s_rf;
+static freq_state_t s_fq;
+static lora_state_t s_lr;
 
 static esp_err_t h_state(httpd_req_t *r)
 {
-    static rf_state_t rf;
-    static freq_state_t fq;
-    rf_scales_get_state(&rf);
-    freq_engine_get_state(&fq);
+    rf_scales_get_state(&s_rf);
+    freq_engine_get_state(&s_fq);
+    lora_mesh_get_state(&s_lr);
 
-    char buf[512];
-    int n = snprintf(buf, sizeof(buf),
-        "{\"board\":\"%s\",\"aura\":\"%s\",\"score\":%u,\"ap2\":%u,\"ap5\":%u,\"ble\":%u,"
-        "\"tw\":%u,\"open\":%u,\"prb\":%u,\"lab\":%u,\"bpm\":%u,\"cam\":\"%s\",\"key\":\"%s\","
-        "\"fsrc\":\"%s\",\"phr\":\"%s\",\"tags\":%u}",
-        BOARD_NAME, scales_aura_name(g_cfg.aura_mode), rf.threat_score, rf.ap_2g, rf.ap_5g,
-        rf.ble_total, rf.twin_anom, rf.ap_open, rf.probe_count, rf.beacon_lab_active ? 1 : 0,
-        fq.bpm_x10, freq_camelot_code(fq.camelot_idx), freq_key_name(fq.camelot_idx),
-        freq_source_name(fq.source), freq_phrase_name(fq.phrase), fq.tag_count);
     httpd_resp_set_type(r, "application/json");
-    return httpd_resp_send(r, buf, n);
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    jw_t *w = calloc(1, sizeof(jw_t));
+    if (!w) return httpd_resp_send_500(r);
+    w->req = r;
+
+    jw_raw(w, "{\"board\":", 9);  jw_str(w, BOARD_NAME);
+    jw_raw(w, ",\"aura\":", 8);   jw_str(w, scales_aura_name(g_cfg.aura_mode));
+    jw_printf(w, ",\"deck\":%d,\"up\":%lu,\"score\":%u,\"ap2\":%u,\"ap5\":%u,\"ble\":%u,\"trk\":%u,"
+                 "\"tw\":%u,\"dea\":%u,\"open\":%u,\"prb\":%u,\"lab\":%d,\"csi\":%d,",
+              BOARD_TIER == TIER_DECK, (unsigned long)s_rf.uptime_sec, s_rf.threat_score, s_rf.ap_2g, s_rf.ap_5g,
+              s_rf.ble_total, s_rf.ble_trackers, s_rf.twin_anom, s_rf.deauth_pps, s_rf.ap_open,
+              s_rf.probe_count, s_rf.beacon_lab_active ? 1 : 0, s_rf.csi_armed ? 1 : 0);
+    jw_raw(w, "\"chyron\":", 9);  jw_str(w, s_rf.chyron);
+    jw_printf(w, ",\"bpm\":%u,\"cam\":", s_fq.bpm_x10);  jw_str(w, freq_camelot_code(s_fq.camelot_idx));
+    jw_raw(w, ",\"key\":", 7);    jw_str(w, freq_key_name(s_fq.camelot_idx));
+    jw_raw(w, ",\"fsrc\":", 8);   jw_str(w, freq_source_name(s_fq.source));
+    jw_raw(w, ",\"phr\":", 7);    jw_str(w, freq_phrase_name(s_fq.phrase));
+    jw_printf(w, ",\"tags\":%u", s_fq.tag_count);
+
+    /* LoRa */
+    jw_printf(w, ",\"lora\":{\"hw\":%d,\"mi\":%d,\"mode\":", s_lr.hw_present ? 1 : 0, (int)s_lr.mode);
+    jw_str(w, lora_mesh_mode_name(s_lr.mode));
+    jw_printf(w, ",\"mt\":%lu,\"mc\":%lu,\"dup\":%lu,\"txf\":%lu,\"noise\":%d,\"busy\":%d,\"msgs\":[",
+              (unsigned long)s_lr.rx_mt_count, (unsigned long)s_lr.rx_mc_count, (unsigned long)s_lr.rx_dupes,
+              (unsigned long)s_lr.tx_fail, (int)s_lr.noise_dbm, s_lr.tx_busy ? 1 : 0);
+    for (int i = 0; i < s_lr.msg_count; i++) {
+        const lora_msg_t *m = &s_lr.msgs[i];
+        jw_printf(w, "%s{\"n\":%d,\"o\":%d,\"r\":%d,\"h\":%u,\"a\":%lu,\"s\":", i ? "," : "",
+                  m->net == LORA_NET_MESHTASTIC ? 0 : 1, m->outgoing ? 1 : 0, (int)m->rssi,
+                  (unsigned)m->hops, (unsigned long)m->age_sec);
+        jw_str(w, m->sender);
+        jw_raw(w, ",\"t\":", 5); jw_str(w, m->text);
+        jw_raw(w, "}", 1);
+    }
+    jw_raw(w, "],\"nodes\":[", 11);
+    for (int i = 0; i < s_lr.node_count; i++) {
+        const lora_node_t *n = &s_lr.nodes[i];
+        jw_printf(w, "%s{\"n\":%d,\"r\":%d,\"q\":%d,\"h\":%u,\"a\":%lu,\"s\":", i ? "," : "",
+                  n->net == LORA_NET_MESHTASTIC ? 0 : 1, (int)n->rssi, (int)n->snr,
+                  (unsigned)n->hops, (unsigned long)n->age_sec);
+        jw_str(w, n->name);
+        jw_raw(w, "}", 1);
+    }
+    jw_raw(w, "]}", 2);
+
+    /* BLE table */
+    jw_raw(w, ",\"bl\":[", 7);
+    bool first = true;
+    for (int i = 0; i < RF_MAX_BLE; i++) {
+        const rf_ble_t *b = &s_rf.ble[i];
+        if (!b->seen || !b->last_ms) continue;
+        jw_printf(w, "%s{\"k\":%d,\"sh\":%d,\"r\":%d,\"c\":%lu,\"m\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"l\":",
+                  first ? "" : ",", (int)b->kind, b->is_shadow ? 1 : 0, (int)b->rssi, (unsigned long)b->seen,
+                  b->mac[0], b->mac[1], b->mac[2], b->mac[3], b->mac[4], b->mac[5]);
+        jw_str(w, b->label);
+        jw_raw(w, "}", 1);
+        first = false;
+    }
+    /* AP table */
+    jw_raw(w, "],\"al\":[", 8);
+    first = true;
+    for (int i = 0; i < RF_MAX_APS; i++) {
+        const rf_ap_t *a = &s_rf.aps[i];
+        if (!a->last_ms) continue;
+        jw_printf(w, "%s{\"c\":%u,\"b\":%u,\"u\":%u,\"r\":%d,\"tw\":%d,\"x\":%d,\"s\":", first ? "" : ",",
+                  a->channel, a->band, a->auth_lvl > 3 ? 2 : a->auth_lvl, (int)a->rssi,
+                  a->flag_twin ? 1 : 0, a->is_wifi6 ? 1 : 0);
+        jw_str(w, a->ssid);
+        jw_raw(w, "}", 1);
+        first = false;
+    }
+    jw_raw(w, "]}", 2);
+    jw_flush(w);
+    esp_err_t err = w->err;
+    free(w);
+    if (err != ESP_OK) return err;
+    return httpd_resp_send_chunk(r, NULL, 0);
 }
 
 static esp_err_t h_cmd(httpd_req_t *r)
 {
     char q[128] = {0}, v[32] = {0};
     if (httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK) {
+#if BOARD_TIER != TIER_DECK
         if (httpd_query_key_value(q, "scr", v, sizeof(v)) == ESP_OK) scales_ui_set_screen((scales_screen_t)atoi(v));
+#endif
         if (httpd_query_key_value(q, "tap", v, sizeof(v)) == ESP_OK) freq_tap_tempo();
-        if (httpd_query_key_value(q, "key", v, sizeof(v)) == ESP_OK) freq_step_key(atoi(v));
+        if (httpd_query_key_value(q, "key", v, sizeof(v)) == ESP_OK) freq_step_key(atoi(v) < 0 ? -1 : 1);
         if (httpd_query_key_value(q, "tag", v, sizeof(v)) == ESP_OK) freq_tag_trackid();
         if (httpd_query_key_value(q, "sim", v, sizeof(v)) == ESP_OK) rf_scales_cycle_sim();
         if (httpd_query_key_value(q, "scan", v, sizeof(v)) == ESP_OK) rf_scales_request_scan();
+        if (httpd_query_key_value(q, "csi", v, sizeof(v)) == ESP_OK) rf_scales_csi_toggle();
+        if (httpd_query_key_value(q, "lab", v, sizeof(v)) == ESP_OK) rf_scales_toggle_beacon_lab();
+        if (httpd_query_key_value(q, "lmode", v, sizeof(v)) == ESP_OK) {
+            int m = atoi(v);
+            if (m >= 0 && m <= (int)LORA_MODE_OFF) lora_mesh_set_mode((lora_mode_t)m);
+        }
+        if (httpd_query_key_value(q, "aura", v, sizeof(v)) == ESP_OK) {
+            g_cfg.aura_mode = (uint8_t)((g_cfg.aura_mode + 1) % AURA_COUNT);
+            scales_cfg_save(&g_cfg);
+        }
         if (httpd_query_key_value(q, "flip", v, sizeof(v)) == ESP_OK) {
             g_cfg.rotation_flip ^= 1; gfx_apply_config(); scales_cfg_save(&g_cfg);
         }
@@ -126,23 +294,63 @@ static esp_err_t h_cmd(httpd_req_t *r)
     return httpd_resp_sendstr(r, "{\"ok\":true}");
 }
 
+/* /api/lora?t=<urlencoded text> — queue a LoRa text on the active network(s) */
+static void url_decode(char *s)
+{
+    char *o = s;
+    for (; *s; s++) {
+        if (*s == '+') *o++ = ' ';
+        else if (*s == '%' && s[1] && s[2]) {
+            char h[3] = { s[1], s[2], 0 };
+            *o++ = (char)strtol(h, NULL, 16);
+            s += 2;
+        } else *o++ = *s;
+    }
+    *o = '\0';
+}
+
+static esp_err_t h_lora(httpd_req_t *r)
+{
+    char q[400] = {0}, t[340] = {0};
+    httpd_resp_set_type(r, "application/json");
+    if (httpd_req_get_url_query_str(r, q, sizeof(q)) != ESP_OK ||
+        httpd_query_key_value(q, "t", t, sizeof(t)) != ESP_OK) {
+        return httpd_resp_sendstr(r, "{\"ok\":false,\"err\":\"missing text\"}");
+    }
+    url_decode(t);
+    if (!t[0]) return httpd_resp_sendstr(r, "{\"ok\":false,\"err\":\"empty\"}");
+    esp_err_t e = lora_mesh_send_text(t);
+    if (e == ESP_OK) return httpd_resp_sendstr(r, "{\"ok\":true}");
+    return httpd_resp_sendstr(r, e == ESP_ERR_INVALID_STATE
+                                 ? "{\"ok\":false,\"err\":\"radio busy, off or not fitted\"}"
+                                 : "{\"ok\":false,\"err\":\"send failed\"}");
+}
+
+static uint8_t clamp100(int v) { return (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v); }
+
 static esp_err_t h_audio(httpd_req_t *r)
 {
     char q[160] = {0}, v[96] = {0};
     uint8_t eng = 40, spl = 40, eq[FREQ_EQ_BINS] = {0};
-    static freq_state_t cur; freq_engine_get_state(&cur);
-    uint16_t bpm = cur.bpm_x10;
-    uint8_t cam = cur.camelot_idx;
+    freq_engine_get_state(&s_fq);
+    uint16_t bpm = s_fq.bpm_x10;
+    uint8_t cam = s_fq.camelot_idx;
 
     if (httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK) {
-        if (httpd_query_key_value(q, "e", v, sizeof(v)) == ESP_OK) eng = (uint8_t)atoi(v);
-        if (httpd_query_key_value(q, "s", v, sizeof(v)) == ESP_OK) spl = (uint8_t)atoi(v);
-        if (httpd_query_key_value(q, "b", v, sizeof(v)) == ESP_OK) bpm = (uint16_t)atoi(v);
-        if (httpd_query_key_value(q, "k", v, sizeof(v)) == ESP_OK) cam = (uint8_t)atoi(v);
+        if (httpd_query_key_value(q, "e", v, sizeof(v)) == ESP_OK) eng = clamp100(atoi(v));
+        if (httpd_query_key_value(q, "s", v, sizeof(v)) == ESP_OK) spl = clamp100(atoi(v));
+        if (httpd_query_key_value(q, "b", v, sizeof(v)) == ESP_OK) {
+            int b = atoi(v);
+            if (b >= 600 && b <= 2000) bpm = (uint16_t)b;
+        }
+        if (httpd_query_key_value(q, "k", v, sizeof(v)) == ESP_OK) {
+            int k = atoi(v);
+            if (k >= 0 && k < 24) cam = (uint8_t)k;
+        }
         if (httpd_query_key_value(q, "eq", v, sizeof(v)) == ESP_OK) {
             char *p = v;
             for (int i = 0; i < FREQ_EQ_BINS && p && *p; i++) {
-                eq[i] = (uint8_t)atoi(p);
+                eq[i] = clamp100(atoi(p));
                 p = strchr(p, ',');
                 if (p) p++;
             }
@@ -153,6 +361,7 @@ static esp_err_t h_audio(httpd_req_t *r)
     return httpd_resp_sendstr(r, "{\"ok\":true}");
 }
 
+/* Captive-portal DNS: answer every A query with 192.168.4.1 */
 static void dns_task(void *arg)
 {
     (void)arg;
@@ -161,17 +370,30 @@ static void dns_task(void *arg)
     int yes = 1; setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(53), .sin_addr.s_addr = htonl(INADDR_ANY) };
     if (bind(s, (struct sockaddr *)&a, sizeof(a)) < 0) { close(s); vTaskDelete(NULL); return; }
-    uint8_t buf[256];
+    uint8_t buf[300];
     while (1) {
         struct sockaddr_in cli; socklen_t cl = sizeof(cli);
         int len = recvfrom(s, buf, sizeof(buf) - 16, 0, (struct sockaddr *)&cli, &cl);
-        if (len < 12) continue;
-        buf[2] = 0x81; buf[3] = 0x80; buf[6] = 0; buf[7] = 1; buf[8] = buf[9] = buf[10] = buf[11] = 0;
-        static const uint8_t ans[16] = { 0xC0,0x0C, 0,1, 0,1, 0,0,0,30, 0,4, 192,168,4,1 };
-        if (len + 16 <= (int)sizeof(buf)) {
+        if (len < 17) continue;
+        if (buf[2] & 0x80) continue;                    /* ignore responses */
+        if (buf[4] != 0 || buf[5] != 1) continue;       /* exactly one question */
+        /* walk the QNAME to find QTYPE */
+        int p = 12;
+        while (p < len && buf[p] != 0) p += buf[p] + 1;
+        if (p + 5 > len) continue;
+        uint16_t qtype = (uint16_t)((buf[p + 1] << 8) | buf[p + 2]);
+        len = p + 5;                                    /* drop any EDNS additional records */
+        buf[2] = 0x81; buf[3] = 0x80;
+        buf[8] = buf[9] = buf[10] = buf[11] = 0;
+        if (qtype == 1) {                               /* A record: point at the deck */
+            static const uint8_t ans[16] = { 0xC0,0x0C, 0,1, 0,1, 0,0,0,30, 0,4, 192,168,4,1 };
+            buf[6] = 0; buf[7] = 1;
             memcpy(&buf[len], ans, 16);
-            sendto(s, buf, len + 16, 0, (struct sockaddr *)&cli, cl);
+            len += 16;
+        } else {                                        /* AAAA etc: empty NOERROR answer */
+            buf[6] = 0; buf[7] = 0;
         }
+        sendto(s, buf, len, 0, (struct sockaddr *)&cli, cl);
     }
 }
 
@@ -188,12 +410,14 @@ esp_err_t web_console_init(void)
     httpd_uri_t us = { .uri = "/api/state", .method = HTTP_GET, .handler = h_state };
     httpd_uri_t uc = { .uri = "/api/cmd",   .method = HTTP_GET, .handler = h_cmd };
     httpd_uri_t ua = { .uri = "/api/audio", .method = HTTP_GET, .handler = h_audio };
+    httpd_uri_t ul = { .uri = "/api/lora",  .method = HTTP_GET, .handler = h_lora };
     httpd_register_uri_handler(srv, &ur);
     httpd_register_uri_handler(srv, &us);
     httpd_register_uri_handler(srv, &uc);
     httpd_register_uri_handler(srv, &ua);
+    httpd_register_uri_handler(srv, &ul);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);
-    xTaskCreate(dns_task, "scales_dns", 4096, NULL, 4, NULL);
-    ESP_LOGI(TAG, "SCALES OS Web Deck + Phone-Mic Bridge ready");
+    xTaskCreate(dns_task, "obs_dns", 4096, NULL, 4, NULL);
+    ESP_LOGI(TAG, "OBSIDIA web deck + phone-mic bridge ready");
     return ESP_OK;
 }

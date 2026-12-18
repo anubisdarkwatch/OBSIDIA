@@ -13,6 +13,7 @@
 #define RF_SPEC_5G_BINS    16
 #define RF_ED_CHANNELS     16
 #define RF_CSI_WAVE_LEN    64
+#define RF_AP_SSID         "OBSIDIA"
 
 typedef enum {
     SIM_NONE = 0,
@@ -127,7 +128,10 @@ esp_err_t rf_scales_init(void);
 void rf_scales_get_state(rf_state_t *out);
 
 /* Controls */
-void rf_scales_set_ap(bool enable);
+void rf_scales_set_ap(bool enable);          /* non-blocking: applied by the RF task */
+bool rf_scales_ap_pending(void);              /* true while an AP switch is queued */
+const char *rf_scales_ap_ssid(void);
+const char *rf_scales_ap_password(void);      /* per-device WPA2 passphrase */
 void rf_scales_csi_toggle(void);
 void rf_scales_cycle_sim(void);
 void rf_scales_set_sim(rf_sim_t sim);
