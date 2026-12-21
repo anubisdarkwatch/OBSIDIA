@@ -269,6 +269,85 @@
       width: 6px; height: 6px; border-radius: 50%;
       background: var(--acc); box-shadow: 0 0 8px var(--acc);
     }
+    .pillar-card { cursor: pointer; }
+    .pillar-more {
+      margin-top: auto; padding-top: 8px;
+      font-size: 11.5px; font-weight: 700; letter-spacing: 1.4px;
+      color: var(--acc); opacity: 0.9;
+    }
+
+    /* Interactive Feature & Mode Guide */
+    .guide-tabs {
+      display: flex; flex-wrap: wrap; gap: 10px;
+      margin-bottom: 22px;
+    }
+    .guide-tab {
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 11px 20px; border-radius: 999px;
+      background: var(--glass);
+      border: 1px solid var(--stroke);
+      color: var(--muted);
+      font-family: inherit; font-size: 13.5px; font-weight: 700; letter-spacing: 1.3px;
+      cursor: pointer; backdrop-filter: blur(12px);
+      transition: all 0.2s ease;
+    }
+    .guide-tab:hover { color: #fff; border-color: rgba(255,255,255,0.22); transform: translateY(-1px); }
+    .guide-tab.active {
+      background: color-mix(in srgb, var(--tc) 18%, rgba(14, 10, 18, 0.92));
+      border-color: var(--tc);
+      color: #fff;
+      box-shadow: 0 8px 26px color-mix(in srgb, var(--tc) 25%, transparent);
+    }
+    .guide-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--tc); box-shadow: 0 0 10px var(--tc);
+    }
+    .guide-intro {
+      padding: 20px 24px; border-radius: 22px; margin-bottom: 18px;
+      background: linear-gradient(135deg, color-mix(in srgb, var(--tc) 10%, rgba(14,11,18,0.88)), rgba(10,8,14,0.86));
+      border: 1px solid color-mix(in srgb, var(--tc) 38%, transparent);
+      backdrop-filter: blur(14px);
+      display: flex; align-items: center; gap: 18px;
+    }
+    .guide-intro img {
+      width: 58px; height: 58px; border-radius: 16px; object-fit: cover;
+      border: 1.5px solid color-mix(in srgb, var(--tc) 65%, transparent);
+    }
+    .guide-intro h3 { font-size: 20px; letter-spacing: 1.5px; color: #fff; margin-bottom: 4px; }
+    .guide-intro p { font-size: 13.5px; color: var(--muted); line-height: 1.6; }
+
+    .guide-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 16px;
+    }
+    .mode-card {
+      padding: 22px 24px; border-radius: 22px;
+      background: var(--glass);
+      border: 1px solid var(--stroke);
+      backdrop-filter: blur(14px);
+      display: flex; flex-direction: column; gap: 10px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .mode-card:hover {
+      border-color: color-mix(in srgb, var(--tc) 50%, transparent);
+      transform: translateY(-2px);
+    }
+    .mode-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .mode-title { font-size: 16.5px; font-weight: 700; color: #fff; letter-spacing: 0.6px; }
+    .mode-tag {
+      font-size: 10px; font-weight: 700; letter-spacing: 1px; white-space: nowrap;
+      padding: 4px 10px; border-radius: 999px;
+      background: color-mix(in srgb, var(--tc) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tc) 45%, transparent);
+      color: var(--tc);
+    }
+    .mode-desc { font-size: 13.5px; color: var(--muted); line-height: 1.65; }
+    .mode-tip {
+      margin-top: auto; padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 12px; color: var(--gold); line-height: 1.5;
+    }
+    .mode-tip span { color: var(--dim); font-weight: 600; margin-right: 4px; }
 
     /* Branded Anubis Footer */
     footer {
@@ -302,6 +381,7 @@
       </div>
       <div class="nav-links">
         <a href="#pillars">Modules</a>
+        <a href="#guide">Mode Guide</a>
         <a href="https://github.com/anubisdarkwatch/OBSIDIA" target="_blank">GitHub</a>
         <a href="#flasher" class="nav-cta">Flash Device</a>
       </div>
@@ -356,7 +436,7 @@
     </div>
 
     <section class="pillars-grid">
-      <div class="pillar-card" style="--acc:#00e8ff">
+      <div class="pillar-card" style="--acc:#00e8ff" onclick="openGuide('blue')">
         <div class="pillar-hdr">
           <img src="assets/icon_blue.jpg" class="pillar-img" alt="Blue Team" />
           <div>
@@ -370,9 +450,10 @@
           <li>Wi-Fi Deauth flood &amp; Evil Twin IDS</li>
           <li>Wi-Fi CSI room motion tripwire</li>
         </ul>
+        <div class="pillar-more">EXPLORE MODES →</div>
       </div>
 
-      <div class="pillar-card" style="--acc:#ff1744">
+      <div class="pillar-card" style="--acc:#ff1744" onclick="openGuide('red')">
         <div class="pillar-hdr">
           <img src="assets/icon_red.jpg" class="pillar-img" alt="Red Team" />
           <div>
@@ -386,9 +467,10 @@
           <li>Authorized OBSIDIA-LAB IDS test beacon</li>
           <li>MicroSD JSONL telemetry logging</li>
         </ul>
+        <div class="pillar-more">EXPLORE MODES →</div>
       </div>
 
-      <div class="pillar-card" style="--acc:#c85cff">
+      <div class="pillar-card" style="--acc:#c85cff" onclick="openGuide('audio')">
         <div class="pillar-hdr">
           <img src="assets/icon_music.jpg" class="pillar-img" alt="DJ Audio" />
           <div>
@@ -402,9 +484,10 @@
           <li>Camelot wheel + glowing 12-key piano scales</li>
           <li>Soundcheck Low/Mid/High RTA &amp; Booth dB SPL</li>
         </ul>
+        <div class="pillar-more">EXPLORE MODES →</div>
       </div>
 
-      <div class="pillar-card" style="--acc:#10f088">
+      <div class="pillar-card" style="--acc:#10f088" onclick="openGuide('lora')">
         <div class="pillar-hdr">
           <img src="assets/icon_lora.jpg" class="pillar-img" alt="LoRa Mesh" />
           <div>
@@ -418,8 +501,18 @@
           <li>Live node table, RSSI, SNR &amp; noise floor</li>
           <li>Direct T-Deck QWERTY public chat TX</li>
         </ul>
+        <div class="pillar-more">EXPLORE MODES →</div>
       </div>
     </section>
+
+    <!-- Detailed Feature & Mode Guide -->
+    <div class="sec-head" id="guide">
+      <h2>Feature &amp; Mode Guide</h2>
+      <p>WHAT EVERY MODE DOES</p>
+    </div>
+
+    <div class="guide-tabs" id="guideTabs"></div>
+    <div id="guideBody"></div>
 
     <footer>
       <div class="foot-left">
@@ -604,6 +697,211 @@
         }
       }
     }
+    /* Interactive Feature & Mode Guide */
+    const GUIDE_DATA = [
+      {
+        id: 'blue', label: 'Blue Team', color: '#00e8ff', img: 'assets/icon_blue.jpg',
+        title: 'Blue Team — Defensive RF & Anti-Surveillance',
+        desc: 'Passive situational-awareness tools designed to spot hidden trackers, surveillance infrastructure, wireless attacks, and physical movement without transmitting anything.',
+        modes: [
+          {
+            title: 'Anti-Surveillance Watch (BLE + RF)',
+            tag: 'PASSIVE SCAN',
+            desc: 'Continuously inspects nearby Bluetooth LE advertisements and Wi-Fi beacons for Apple AirTags, Samsung SmartTags, Tile trackers, Flipper Zeros, FAA Drone Remote ID, Flock Safety LPR cameras, Axon bodycams/fleet hubs, and Meta Ray-Ban Smart Glasses.',
+            tip: 'Best for: Spotting trackers following you or surveillance gear nearby, with live RSSI proximity bars.'
+          },
+          {
+            title: 'Wi-Fi IDS — Deauth & Evil Twin',
+            tag: 'INTRUSION DETECT',
+            desc: 'Monitors 802.11 management frames in real time to catch Deauthentication / Disassociation floods and Evil Twin rogue access points (duplicate SSIDs broadcasting from mismatched BSSIDs or downgraded encryption).',
+            tip: 'Alerts immediately on the Home Carousel counter and logs events to MicroSD when inserted.'
+          },
+          {
+            title: 'Wi-Fi CSI Motion Tripwire',
+            tag: 'ROOM SENSOR',
+            desc: 'Arms a passive room-motion tripwire by tracking disturbances in ambient Wi-Fi signal / Channel State Information (CSI) — detecting when someone enters a room with no camera or PIR sensor required. (Tab5 also includes an ES7210 dual-mic Acoustic Tripwire.)',
+            tip: 'How to use: Tap ARM on the Tripwire screen and leave the device stationary on a desk or shelf.'
+          },
+          {
+            title: 'Surveillance & Alert Telemetry Log',
+            tag: 'MICROSD LOG',
+            desc: 'Every detected tracker, Evil Twin, or deauth burst is timestamped and saved in structured JSONL format to /sdcard/OBSIDIA/ so you can review encounters later or pull them over the built-in Web AP.',
+            tip: 'Works on all ESP32 boards; ESP32-C5 & Tab5 add 5 GHz band coverage.'
+          }
+        ]
+      },
+      {
+        id: 'red', label: 'Red Team', color: '#ff1744', img: 'assets/icon_red.jpg',
+        title: 'Red Team — Authorized Wi-Fi Recon & Security Audit',
+        desc: 'Non-destructive wireless assessment tools built for authorized lab testing, network hygiene audits, and verifying your own Blue Team detection pipelines.',
+        modes: [
+          {
+            title: 'Wi-Fi Recon & Security Posture Grader',
+            tag: '2.4 / 5 GHZ',
+            desc: 'Sweeps nearby access points, ranks them by live signal strength (RSSI), shows channel and BSSID, and color-grades security posture at a glance: OPEN / WEP (Crimson alert), WPA2 (Gold), and WPA3 (Emerald).',
+            tip: 'Supports 2.4 GHz on all boards, plus 5 GHz Wi-Fi 6 on T-Dongle-C5, NM-CYD-C5, and Tab5.'
+          },
+          {
+            title: 'Client Probe OSINT Sniffer',
+            tag: 'PASSIVE RECON',
+            desc: 'Passively listens to 802.11 Probe Requests sent by nearby phones and laptops searching for previously saved networks — surfacing historical SSIDs during authorized wireless audits.',
+            tip: '100% passive receive-only mode; never injects or interferes with client connections.'
+          },
+          {
+            title: 'OBSIDIA-LAB IDS Test Beacon',
+            tag: 'LAB VERIFY',
+            desc: 'Broadcasts a clearly labeled, benign OBSIDIA-LAB test beacon so you can safely validate your Blue Team IDS alerts, range, and logging pipeline on a second device.',
+            tip: 'Auto-pauses if the Web AP is active; toggle ARM / STOP with a single tap.'
+          },
+          {
+            title: 'Channel Congestion Map',
+            tag: 'RF SPECTRUM',
+            desc: 'Visualizes AP density across 2.4 GHz channels 1–14 (and 5 GHz AP count on dual-band boards) to highlight crowded channels and recommend the cleanest channel for your AP or lab.',
+            tip: 'Great for quick site surveys before deploying wireless gear or DJ booth routers.'
+          }
+        ]
+      },
+      {
+        id: 'audio', label: 'DJ // Audio', color: '#c85cff', img: 'assets/icon_music.jpg',
+        title: 'DJ // Audio — 100% Standalone Booth Studio',
+        desc: 'Built for DJs, producers, and soundchecks — zero external apps or paid APIs required. Runs real-time onboard microphone DSP on T-Deck, StickS3, and Tab5 (or via phone mic over Web AP on non-mic CYDs).',
+        modes: [
+          {
+            title: '1-Tap Track ID + WAV Clip Logger',
+            tag: 'OFFLINE + FREE',
+            desc: 'Tapping [1-TAP TRACK ID + WAV CLIP] logs the current timestamp, live BPM, and Camelot key on screen, dumps the last 4 seconds of 16 kHz audio from the PSRAM ring buffer to /sdcard/OBSIDIA/clips/, and appends a YouTube/Mixcloud chapter line to setlist_chapters.txt.',
+            tip: 'Zero paid APIs: batch-resolve all saved .wav clips for free later using shazamio / TrackID.'
+          },
+          {
+            title: 'BPM Counter & CDJ Pitch % Calculator',
+            tag: 'TEMPO SYNC',
+            desc: 'Detects live tempo via bass-onset analysis (plus manual TAP tempo and 1/2x | 2x toggle) and calculates the exact CDJ Pitch Fader percentage (+/- %) needed to match your target BPM.',
+            tip: 'Tap - / + to dial your target deck BPM and read the exact pitch offset instantly.'
+          },
+          {
+            title: 'Camelot Wheel & Glowing 12-Key Piano',
+            tag: 'HARMONIC MIX',
+            desc: 'Auto-detects musical key using Krumhansl-Schmuckler chroma analysis (or lets you dial any of the 24 Camelot keys manually). Displays Smooth (-1/+1), Mood (A↔B), and Energy Boost (+2) mix targets, cycles 6 producer scales, and lights up root + in-scale notes on a 12-key piano strip.',
+            tip: 'Scales included: Natural Minor, Major, Harmonic Minor, Dorian, Phrygian, and Pentatonic.'
+          },
+          {
+            title: 'Soundcheck RTA & Booth SPL Meter',
+            tag: 'EAR SAFETY',
+            desc: '12-band real-time Goertzel spectrum analyzer paired with 3-band LOW / MID / HIGH club balance LED meters and a calibrated Booth SPL dB + Peak Hold bar (SAFE / CAUTION / EARPLUGS / REDLINE!).',
+            tip: 'Use before or during a set to spot muddy lows, harsh highs, or dangerous booth volume.'
+          }
+        ]
+      },
+      {
+        id: 'lora', label: 'LoRa Mesh', color: '#10f088', img: 'assets/icon_lora.jpg',
+        title: 'LoRa Mesh — Dual Meshtastic + MeshCore Off-Grid Radio',
+        desc: 'Off-grid 915 MHz long-range mesh communications powered by the SX1262 transceiver on LilyGo T-Deck (and bridged to companion displays).',
+        modes: [
+          {
+            title: 'Dual-Mode BOTH (Meshtastic + MeshCore)',
+            tag: 'DUAL STACK',
+            desc: 'Switch seamlessly between BOTH (simultaneous dual-protocol monitoring), MESHTASTIC only, MESHCORE only, or OFF with a single tap on the top mode bar.',
+            tip: 'No reflashing needed to jump between Meshtastic and MeshCore communities.'
+          },
+          {
+            title: 'US 915 MHz LongFast AES-128-CTR',
+            tag: 'ENCRYPTED RX/TX',
+            desc: 'Decodes and transmits US 915 MHz LongFast channel packets natively on-device with built-in AES-128-CTR encryption and live packet counters.',
+            tip: 'Works completely off-grid with zero cell service, Wi-Fi, or companion phone app.'
+          },
+          {
+            title: 'Direct QWERTY Public Chat',
+            tag: 'T-DECK KEYBOARD',
+            desc: 'Type messages directly on the T-Deck backlit QWERTY keyboard and hit Enter or SEND to broadcast live over LoRa mesh, with a scrollable incoming message feed.',
+            tip: 'Backlit keyboard + trackball + touch all work together seamlessly.'
+          },
+          {
+            title: 'Live Node Table & RF Diagnostics',
+            tag: 'RSSI / SNR',
+            desc: 'Tracks heard mesh nodes with last-seen time, RSSI signal strength, SNR (signal-to-noise ratio), hop count, and ambient 915 MHz noise floor.',
+            tip: 'Hardware required: SX1262 LoRa radio (built into LilyGo T-Deck / Plus and NM-RF-HAT).'
+          }
+        ]
+      },
+      {
+        id: 'system', label: 'System & Controls', color: '#f5bc42', img: 'assets/anubis_seal.jpg',
+        title: 'System — Navigation, Web AP & Customization',
+        desc: 'Everything you need to navigate OBSIDIA effortlessly, pull logs or audio clips over Wi-Fi, and tailor the cyber-HUD visuals to your hardware.',
+        modes: [
+          {
+            title: '2-Level Carousel & Multi-Input Controls',
+            tag: 'TOUCH + KEYS',
+            desc: 'Swipe left/right (or tap < / >) on the Home Carousel to switch between Blue Team, Red Team, DJ // Audio, LoRa Mesh, and System. Tap the center hero card to open a pillar and < BACK to return.',
+            tip: 'Supports GT911/XPT2046 touch, T-Deck trackball + QWERTY, StickS3 wrist-tilt IMU, and BOOT button.'
+          },
+          {
+            title: 'Built-In OBSIDIA Web AP (192.168.4.1)',
+            tag: 'WPA2 PORTAL',
+            desc: 'Toggle the onboard WPA2 Wi-Fi Access Point from the System menu to connect your phone or laptop directly to the device — view live telemetry, download saved Track ID .wav clips, or stream phone mic audio to non-mic CYD boards.',
+            tip: 'Note: Turning Web AP on temporarily pauses active Red Team Wi-Fi scanning until stopped.'
+          },
+          {
+            title: 'Hieroglyph Matrix Rain & Display Tuning',
+            tag: 'ANUBIS HUD',
+            desc: 'Adjust display brightness and customize the signature 30 FPS Egyptian Hieroglyph Matrix Rain background (OFF / SUBTLE / HIGH) alongside live battery % and MicroSD mount status.',
+            tip: '16 custom pixel-crafted Egyptian hieroglyphs rendered in real time behind the HUD.'
+          },
+          {
+            title: 'Hardware Capability Notes',
+            tag: 'BOARD MATRIX',
+            desc: 'OBSIDIA adapts automatically to your board: T-Deck has the full suite (LoRa + Mic + Touch + QWERTY); T-Dongle-C5 & NM-CYD-C5 add 5 GHz Wi-Fi 6; StickS3 adds wrist-tilt gyro + mic; Tab5 renders in 1280×720 HD; CYDs run the full RF + Touch suite.',
+            tip: 'All firmware builds are 1-click flashable right above with zero drivers or IDE.'
+          }
+        ]
+      }
+    ];
+
+    let activeGuide = 'blue';
+    const guideTabsEl = document.getElementById('guideTabs');
+    const guideBodyEl = document.getElementById('guideBody');
+
+    function renderGuide() {
+      guideTabsEl.innerHTML = '';
+      GUIDE_DATA.forEach(g => {
+        const btn = document.createElement('button');
+        btn.className = 'guide-tab' + (g.id === activeGuide ? ' active' : '');
+        btn.style.setProperty('--tc', g.color);
+        btn.innerHTML = `<span class="guide-dot"></span>${g.label}`;
+        btn.onclick = () => { activeGuide = g.id; renderGuide(); };
+        guideTabsEl.appendChild(btn);
+      });
+
+      const cur = GUIDE_DATA.find(g => g.id === activeGuide) || GUIDE_DATA[0];
+      guideBodyEl.innerHTML = `
+        <div class="guide-intro" style="--tc:${cur.color}">
+          <img src="${cur.img}" alt="${cur.label}" />
+          <div>
+            <h3>${cur.title}</h3>
+            <p>${cur.desc}</p>
+          </div>
+        </div>
+        <div class="guide-grid">
+          ${cur.modes.map(m => `
+            <div class="mode-card" style="--tc:${cur.color}">
+              <div class="mode-top">
+                <div class="mode-title">${m.title}</div>
+                <span class="mode-tag">${m.tag}</span>
+              </div>
+              <div class="mode-desc">${m.desc}</div>
+              <div class="mode-tip"><span>TIP //</span> ${m.tip}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function openGuide(id) {
+      activeGuide = id;
+      renderGuide();
+      document.getElementById('guide').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    renderGuide();
+
     window.addEventListener('resize', resizeRain);
     resizeRain();
     requestAnimationFrame(loopRain);
