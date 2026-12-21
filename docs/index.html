@@ -705,28 +705,28 @@
         desc: 'Passive situational-awareness tools designed to spot hidden trackers, surveillance infrastructure, wireless attacks, and physical movement without transmitting anything.',
         modes: [
           {
-            title: 'Anti-Surveillance Watch (BLE + RF)',
+            title: 'Surveillance — BLE Tracker & Camera Watch',
             tag: 'PASSIVE SCAN',
-            desc: 'Continuously inspects nearby Bluetooth LE advertisements and Wi-Fi beacons for Apple AirTags, Samsung SmartTags, Tile trackers, Flipper Zeros, FAA Drone Remote ID, Flock Safety LPR cameras, Axon bodycams/fleet hubs, and Meta Ray-Ban Smart Glasses.',
-            tip: 'Best for: Spotting trackers following you or surveillance gear nearby, with live RSSI proximity bars.'
+            desc: 'Listens to nearby Bluetooth LE advertisements and flags Apple AirTags, Samsung SmartTags, Tile, Google Find My Device tags, Flipper Zeros, Flock Safety LPR cameras, Axon bodycams and Meta Ray-Ban glasses. The list is sorted with trackers first, then by signal strength, and shows how many times each device has been seen. A tracker that keeps showing up close to you (seen 4+ times at strong signal) is marked SHADOW.',
+            tip: 'Receive-only: nothing is transmitted. Scroll the list with the trackball, swipe or W / S keys. Detections are logged to /sdcard/OBSIDIA/ when a MicroSD card is inserted.'
           },
           {
             title: 'Wi-Fi IDS — Deauth & Evil Twin',
             tag: 'INTRUSION DETECT',
-            desc: 'Monitors 802.11 management frames in real time to catch Deauthentication / Disassociation floods and Evil Twin rogue access points (duplicate SSIDs broadcasting from mismatched BSSIDs or downgraded encryption).',
-            tip: 'Alerts immediately on the Home Carousel counter and logs events to MicroSD when inserted.'
+            desc: 'Watches Wi-Fi management traffic for deauthentication / disassociation floods (the usual first step of a Wi-Fi attack) and for Evil Twin access points: the same network name broadcast from an unexpected radio or with weaker security. The screen shows deauth frames per second, the flagged network name and a 2.4 GHz channel activity chart.',
+            tip: 'Alerts also raise the threat score shown in the top bar on every screen.'
           },
           {
-            title: 'Wi-Fi CSI Motion Tripwire',
+            title: 'Tripwire — Wi-Fi CSI Motion Sensor',
             tag: 'ROOM SENSOR',
-            desc: 'Arms a passive room-motion tripwire by tracking disturbances in ambient Wi-Fi signal / Channel State Information (CSI) — detecting when someone enters a room with no camera or PIR sensor required. (Tab5 also includes an ES7210 dual-mic Acoustic Tripwire.)',
-            tip: 'How to use: Tap ARM on the Tripwire screen and leave the device stationary on a desk or shelf.'
+            desc: 'Uses the way people disturb ambient Wi-Fi signals (Channel State Information) to notice movement in a room, with no camera or motion sensor. After you arm it, it waits a few seconds to settle, then triggers a BREACH alert when motion crosses the threshold line on the live graph.',
+            tip: 'Tap ARM and leave the device still on a desk or shelf. Set how sensitive it is under SYSTEM > CSI SENSITIVITY (1-10). Not available while the Web AP is on.'
           },
           {
-            title: 'Surveillance & Alert Telemetry Log',
-            tag: 'MICROSD LOG',
-            desc: 'Every detected tracker, Evil Twin, or deauth burst is timestamped and saved in structured JSONL format to /sdcard/OBSIDIA/ so you can review encounters later or pull them over the built-in Web AP.',
-            tip: 'Works on all ESP32 boards; ESP32-C5 & Tab5 add 5 GHz band coverage.'
+            title: 'Drone // RF — Remote ID & Jamming Watch',
+            tag: 'AIRSPACE',
+            desc: 'Lists drones broadcasting FAA Remote ID over Bluetooth, with signal strength, and shows 2.4 GHz channel occupancy. If many channels light up at once, it counts them as jammed and the screen turns red.',
+            tip: 'Remote ID is required on most drones flown in the US, so nearby legal drones should show up here.'
           }
         ]
       },
@@ -739,25 +739,19 @@
             title: 'Wi-Fi Recon & Security Posture Grader',
             tag: '2.4 / 5 GHZ',
             desc: 'Sweeps nearby access points, ranks them by live signal strength (RSSI), shows channel and BSSID, and color-grades security posture at a glance: OPEN / WEP (Crimson alert), WPA2 (Gold), and WPA3 (Emerald).',
-            tip: 'Supports 2.4 GHz on all boards, plus 5 GHz Wi-Fi 6 on T-Dongle-C5, NM-CYD-C5, and Tab5.'
+            tip: 'Hidden networks and Evil Twin suspects are marked. 2.4 GHz on all boards; 5 GHz and Wi-Fi 6 (AX) on T-Dongle-C5, NM-CYD-C5 and Tab5.'
           },
           {
             title: 'Client Probe OSINT Sniffer',
             tag: 'PASSIVE RECON',
             desc: 'Passively listens to 802.11 Probe Requests sent by nearby phones and laptops searching for previously saved networks — surfacing historical SSIDs during authorized wireless audits.',
-            tip: '100% passive receive-only mode; never injects or interferes with client connections.'
+            tip: 'Receive-only: it never transmits or interferes with anyone\'s connection. Newest probes are listed first.'
           },
           {
             title: 'OBSIDIA-LAB IDS Test Beacon',
             tag: 'LAB VERIFY',
             desc: 'Broadcasts a clearly labeled, benign OBSIDIA-LAB test beacon so you can safely validate your Blue Team IDS alerts, range, and logging pipeline on a second device.',
             tip: 'Auto-pauses if the Web AP is active; toggle ARM / STOP with a single tap.'
-          },
-          {
-            title: 'Channel Congestion Map',
-            tag: 'RF SPECTRUM',
-            desc: 'Visualizes AP density across 2.4 GHz channels 1–14 (and 5 GHz AP count on dual-band boards) to highlight crowded channels and recommend the cleanest channel for your AP or lab.',
-            tip: 'Great for quick site surveys before deploying wireless gear or DJ booth routers.'
           }
         ]
       },
@@ -795,56 +789,56 @@
       {
         id: 'lora', label: 'LoRa Mesh', color: '#10f088', img: 'assets/icon_lora.jpg',
         title: 'LoRa Mesh — Dual Meshtastic + MeshCore Off-Grid Radio',
-        desc: 'Off-grid 915 MHz long-range mesh communications powered by the SX1262 transceiver on LilyGo T-Deck (and bridged to companion displays).',
+        desc: 'Off-grid 915 MHz (US band) text messaging over the two most popular LoRa mesh networks. Needs an SX1262 LoRa radio; of the supported boards, only the LilyGo T-Deck / Plus has one.',
         modes: [
           {
-            title: 'Dual-Mode BOTH (Meshtastic + MeshCore)',
+            title: 'Network Mode — BOTH / MESHTASTIC / MESHCORE / OFF',
             tag: 'DUAL STACK',
-            desc: 'Switch seamlessly between BOTH (simultaneous dual-protocol monitoring), MESHTASTIC only, MESHCORE only, or OFF with a single tap on the top mode bar.',
-            tip: 'No reflashing needed to jump between Meshtastic and MeshCore communities.'
+            desc: 'Pick a network from the mode bar at the top of MESH CHAT. MESHTASTIC listens on the default LongFast channel (906.875 MHz). MESHCORE listens on the public channel (910.525 MHz). BOTH switches between the two every few seconds while the air is quiet, so you hear both networks; a message that is mid-reception is never cut off. OFF puts the radio to sleep.',
+            tip: 'In BOTH mode a single radio is shared, so you can miss a message on one network while it is listening to the other. Pick one network for the most reliable reception.'
           },
           {
-            title: 'US 915 MHz LongFast AES-128-CTR',
+            title: 'Decoding & Encryption',
             tag: 'ENCRYPTED RX/TX',
-            desc: 'Decodes and transmits US 915 MHz LongFast channel packets natively on-device with built-in AES-128-CTR encryption and live packet counters.',
-            tip: 'Works completely off-grid with zero cell service, Wi-Fi, or companion phone app.'
+            desc: 'Decrypts Meshtastic messages and node names on the default LongFast key (AES-128-CTR), and MeshCore public-channel messages and node announcements (AES-128, with each message\'s authentication code checked). The same message relayed by several nodes is shown only once. Private Meshtastic channels with their own key are counted but can\'t be read.',
+            tip: 'Works fully off-grid: no cell service, Wi-Fi or phone app needed.'
           },
           {
-            title: 'Direct QWERTY Public Chat',
+            title: 'Mesh Chat — Send & Receive',
             tag: 'T-DECK KEYBOARD',
-            desc: 'Type messages directly on the T-Deck backlit QWERTY keyboard and hit Enter or SEND to broadcast live over LoRa mesh, with a scrollable incoming message feed.',
-            tip: 'Backlit keyboard + trackball + touch all work together seamlessly.'
+            desc: 'Type on the T-Deck keyboard and press Enter (or tap SEND) to post to the public channel. In BOTH mode the message goes out on Meshtastic and MeshCore. The feed shows newest messages first, with sender, signal, hop count and age; your own messages are marked TX.',
+            tip: 'You can also chat from a phone: turn on the Web AP and use the LoRa panel at 192.168.4.1. On MeshCore your messages appear as OBSIDIA-xxxx.'
           },
           {
-            title: 'Live Node Table & RF Diagnostics',
+            title: 'Nodes // RF — Who Is Out There',
             tag: 'RSSI / SNR',
-            desc: 'Tracks heard mesh nodes with last-seen time, RSSI signal strength, SNR (signal-to-noise ratio), hop count, and ambient 915 MHz noise floor.',
-            tip: 'Hardware required: SX1262 LoRa radio (built into LilyGo T-Deck / Plus and NM-RF-HAT).'
+            desc: 'Lists every mesh node heard, most recent first: name, network, signal strength (RSSI), signal-to-noise ratio (SNR), hop count, packet count, how long ago it was heard and, for MeshCore, its role (chat, repeater, room or sensor). The header shows packet counters and the 915 MHz noise floor.',
+            tip: 'A noise floor well above -110 dBm usually means local interference, which shortens your range.'
           }
         ]
       },
       {
         id: 'system', label: 'System & Controls', color: '#f5bc42', img: 'assets/anubis_seal.jpg',
         title: 'System — Navigation, Web AP & Customization',
-        desc: 'Everything you need to navigate OBSIDIA effortlessly, pull logs or audio clips over Wi-Fi, and tailor the cyber-HUD visuals to your hardware.',
+        desc: 'Everything you need to navigate OBSIDIA effortlessly, control the device from your phone over Wi-Fi, and tailor the cyber-HUD visuals to your hardware.',
         modes: [
           {
             title: '2-Level Carousel & Multi-Input Controls',
             tag: 'TOUCH + KEYS',
-            desc: 'Swipe left/right (or tap < / >) on the Home Carousel to switch between Blue Team, Red Team, DJ // Audio, LoRa Mesh, and System. Tap the center hero card to open a pillar and < BACK to return.',
-            tip: 'Supports GT911/XPT2046 touch, T-Deck trackball + QWERTY, StickS3 wrist-tilt IMU, and BOOT button.'
+            desc: 'Swipe left/right (or tap < / >) on the home carousel to switch between Blue Team, Red Team, DJ // Audio, LoRa Mesh and System. Tap the center card to open a section, pick a tool, and tap < BACK to return. On the T-Deck: roll the trackball left/right to switch, down to open or scroll, up to go back; click to select and hold to go back. Keys 1-5 jump straight to a section.',
+            tip: 'Supports GT911/XPT2046 touch, T-Deck trackball + keyboard, StickS3 wrist tilt, and the BOOT button on small boards.'
           },
           {
             title: 'Built-In OBSIDIA Web AP (192.168.4.1)',
             tag: 'WPA2 PORTAL',
-            desc: 'Toggle the onboard WPA2 Wi-Fi Access Point from the System menu to connect your phone or laptop directly to the device — view live telemetry, download saved Track ID .wav clips, or stream phone mic audio to non-mic CYD boards.',
-            tip: 'Note: Turning Web AP on temporarily pauses active Red Team Wi-Fi scanning until stopped.'
+            desc: 'Turn on WEB DECK AP in SYSTEM and join the Wi-Fi network OBSIDIA from your phone or laptop. The password (obsidia-xxxx) is unique to each device and shown on the SYSTEM screen. Open 192.168.4.1 to see live threat stats, the BLE and Wi-Fi tables and LoRa chat; trigger tap tempo, TrackID and CSI arming; or stream your phone mic to boards without a microphone.',
+            tip: 'While the Web AP is on, Wi-Fi scanning, the CSI Tripwire and the Lab Beacon are paused. Turn it off to resume them.'
           },
           {
-            title: 'Hieroglyph Matrix Rain & Display Tuning',
-            tag: 'ANUBIS HUD',
-            desc: 'Adjust display brightness and customize the signature 30 FPS Egyptian Hieroglyph Matrix Rain background (OFF / SUBTLE / HIGH) alongside live battery % and MicroSD mount status.',
-            tip: '16 custom pixel-crafted Egyptian hieroglyphs rendered in real time behind the HUD.'
+            title: 'SYSTEM Settings',
+            tag: 'SETTINGS',
+            desc: 'Brightness, LED aura (colour mode of the RGB LED on boards that have one), Rotate 180°, CSI tripwire sensitivity and an RF demo simulator that plays example alerts for 25 seconds, so you can see every alert screen without a real threat. Settings are saved and survive a reboot. The header shows firmware version, uptime and SD / LoRa status.',
+            tip: 'Tab5 has its own settings page with battery %, brightness and glyph rain (OFF / SUBTLE / HIGH).'
           },
           {
             title: 'Hardware Capability Notes',
