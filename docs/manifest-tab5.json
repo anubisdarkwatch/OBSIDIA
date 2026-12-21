@@ -1,0 +1,13 @@
+{
+  "name": "OBSIDIA v2.2 HD (M5Stack Tab5)",
+  "version": "2.2.0",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32-P4",
+      "parts": [
+        { "path": "firmware/obsidia-tab5-merged.bin", "offset": 0 }
+      ]
+    }
+  ]
+}
