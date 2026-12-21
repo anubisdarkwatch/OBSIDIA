@@ -7,10 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_now.h"
 #include "esp_timer.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -24,11 +23,9 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-static const char *TAG = "FREQ";
+static const char *TAG = "OBSIDIA_AUDIO";
 
-/* Camelot Wheel Mapping:
- * 0..11 = 1A..12A (Minor keys in Circle of Fifths)
- * 12..23 = 1B..12B (Relative Major keys) */
+/* Camelot Wheel Mapping: 0..11 = 1A..12A (Minor), 12..23 = 1B..12B (Major) */
 static const char *CAMELOT_CODE[24] = {
     "1A","2A","3A","4A","5A","6A","7A","8A","9A","10A","11A","12A",
     "1B","2B","3B","4B","5B","6B","7B","8B","9B","10B","11B","12B"
@@ -37,47 +34,80 @@ static const char *KEY_NAME[24] = {
     "G#m","D#m","A#m","Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "F#m","C#m",
     "B",  "F#", "Db", "Ab", "Eb", "Bb", "F",  "C",  "G",  "D",  "A",  "E"
 };
-/* Root pitch class (0=C, 1=C#, ..., 11=B) for each Camelot index */
 static const uint8_t CAMELOT_ROOT[24] = {
     8, 3, 10, 5, 0, 7, 2, 9, 4, 11, 6, 1,
     11, 6, 1, 8, 3, 10, 5, 0, 7, 2, 9, 4
 };
 
-/* Krumhansl-Schmuckler Major & Minor pitch-class profiles */
 static const float KS_MAJ[12] = { 6.35f,2.23f,3.48f,2.33f,4.38f,4.09f,2.52f,5.19f,2.39f,3.66f,2.29f,2.88f };
 static const float KS_MIN[12] = { 6.33f,2.68f,3.52f,5.38f,2.60f,3.53f,2.54f,4.75f,3.98f,2.69f,3.34f,3.17f };
 
-/* Standard 7-note scale bitmasks relative to root */
-#define MASK_MAJOR_REL 0x0AB5U /* 0,2,4,5,7,9,11 */
-#define MASK_MINOR_REL 0x05ADU /* 0,2,3,5,7,8,10 */
+/* 12-bit scale bitmasks relative to root */
+static const uint16_t SCALE_MASKS[SCALE_MODE_COUNT] = {
+    0x05ADU, /* Natural Minor:  0,2,3,5,7,8,10 */
+    0x0AB5U, /* Major:          0,2,4,5,7,9,11 */
+    0x09ADU, /* Harmonic Minor: 0,2,3,5,7,8,11 */
+    0x06ADU, /* Dorian:         0,2,3,5,7,9,10 */
+    0x05ABU, /* Phrygian:       0,1,3,5,7,8,10 */
+    0x04A9U, /* Minor Pent:     0,3,5,7,10     */
+};
 
 static SemaphoreHandle_t s_mtx = NULL;
 static freq_state_t      s_st;
-static bool              s_mesh_ready = false;
-static uint64_t          s_last_mesh_rx_ms = 0;
 static uint64_t          s_last_web_rx_ms = 0;
 static uint64_t          s_last_tap_ms = 0;
 static float             s_bpm_f = 128.0f;
 static float             s_phase_f = 0.0f;
+static float             s_peak_db_f = 60.0f;
 static uint64_t          s_drop_until_ms = 0;
 
-static const uint8_t BROADCAST_MAC[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+/* 4-second 16kHz PCM ring buffer in PSRAM for 1-Tap TrackID WAV capture */
+#define PCM_RING_SAMPLES (16000 * 4)
+static int16_t *s_pcm_ring = NULL;
+static size_t   s_pcm_head = 0;
+static bool     s_pcm_filled = false;
 
 static uint64_t now_ms(void) { return (uint64_t)(esp_timer_get_time() / 1000LL); }
 
 const char *freq_camelot_code(uint8_t idx) { return CAMELOT_CODE[idx % 24]; }
 const char *freq_key_name(uint8_t idx)     { return KEY_NAME[idx % 24]; }
+uint8_t     freq_camelot_root(uint8_t idx) { return CAMELOT_ROOT[idx % 24]; }
 
-uint16_t freq_scale_mask_for_key(uint8_t idx)
+uint8_t freq_camelot_boost(uint8_t idx)
 {
     idx %= 24;
-    uint8_t root = CAMELOT_ROOT[idx];
-    uint16_t rel = (idx < 12) ? MASK_MINOR_REL : MASK_MAJOR_REL;
+    uint8_t ring = (idx >= 12) ? 12 : 0;
+    uint8_t pos  = idx % 12;
+    return (uint8_t)(ring + ((pos + 2) % 12)); /* +2 on Camelot = Energy Boost (+2 semitones) */
+}
+
+uint16_t freq_scale_mask_for_mode(uint8_t root, freq_scale_mode_t mode)
+{
+    uint16_t rel = SCALE_MASKS[mode % SCALE_MODE_COUNT];
     uint16_t out = 0;
     for (int i = 0; i < 12; i++) {
         if (rel & (1U << i)) out |= (uint16_t)(1U << ((i + root) % 12));
     }
     return out;
+}
+
+uint16_t freq_scale_mask_for_key(uint8_t idx)
+{
+    idx %= 24;
+    uint8_t root = CAMELOT_ROOT[idx];
+    return freq_scale_mask_for_mode(root, (idx < 12) ? SCALE_NATURAL_MINOR : SCALE_MAJOR);
+}
+
+const char *freq_scale_mode_name(freq_scale_mode_t mode)
+{
+    switch (mode) {
+        case SCALE_MAJOR:          return "MAJOR";
+        case SCALE_HARMONIC_MINOR: return "HARM MIN";
+        case SCALE_DORIAN:         return "DORIAN";
+        case SCALE_PHRYGIAN:       return "PHRYGIAN";
+        case SCALE_PENTATONIC:     return "PENTATONIC";
+        default:                   return "NAT MINOR";
+    }
 }
 
 void freq_harmonic_neighbors(uint8_t idx, uint8_t *minus1, uint8_t *plus1, uint8_t *rel)
@@ -106,93 +136,36 @@ const char *freq_source_name(freq_source_t s)
 {
     switch (s) {
         case FREQ_SRC_MIC:     return "MIC DSP";
-        case FREQ_SRC_MESH:    return "MESH RX";
         case FREQ_SRC_WEB_MIC: return "WEB MIC";
         default:               return "TAP/REF";
     }
 }
 
-/* =========================================================================
- * ESP-NOW Beat-Commander Wireless Sync Callbacks
- * ========================================================================= */
-static void espnow_rx_cb(const esp_now_recv_info_t *info, const uint8_t *data, int len)
-{
-    (void)info;
-    if (!data || len < (int)sizeof(scales_beat_pkt_t)) return;
-    const scales_beat_pkt_t *p = (const scales_beat_pkt_t *)data;
-    if (p->magic != 0xA5B3) return;
-    if (g_cfg.beat_role == 1) return; /* Forced Conductor ignores follower packets */
+/* Beat Commander intentionally removed — clean no-op for legacy callers */
+void freq_engine_start_mesh(void) {}
 
-    if (s_mtx && xSemaphoreTake(s_mtx, 0) == pdTRUE) {
-        s_last_mesh_rx_ms = now_ms();
-        s_st.source         = FREQ_SRC_MESH;
-        s_st.mesh_rx_locked = true;
-        s_st.mesh_rx_pkts++;
-        s_st.bpm_x10        = p->bpm_x10;
-        s_bpm_f             = (float)p->bpm_x10 * 0.1f;
-        s_st.beat_phase     = p->beat_phase;
-        s_phase_f           = (float)p->beat_phase / 256.0f;
-        s_st.beat_hit       = (p->flags & 0x01) != 0;
-        s_st.drop_now       = (p->flags & 0x02) != 0;
-        s_st.camelot_idx    = p->camelot_idx % 24;
-        s_st.key_conf       = p->key_conf;
-        s_st.energy         = p->energy;
-        s_st.spl            = p->spl;
-        s_st.phrase         = (freq_phrase_t)p->phrase;
-        s_st.scale_mask     = p->scale_mask;
-        memcpy(s_st.eq, p->eq, FREQ_EQ_BINS);
-        xSemaphoreGive(s_mtx);
-    }
-}
-
-void freq_engine_start_mesh(void)
+static void update_pitch_calc_locked(void)
 {
-    if (s_mesh_ready) return;
-    if (esp_now_init() == ESP_OK) {
-        esp_now_register_recv_cb(espnow_rx_cb);
-        esp_now_peer_info_t peer = {0};
-        memcpy(peer.peer_addr, BROADCAST_MAC, 6);
-        peer.channel = 0;
-        peer.encrypt = false;
-        esp_now_add_peer(&peer);
-        s_mesh_ready = true;
-        ESP_LOGI(TAG, "Beat-Commander ESP-NOW mesh ready");
-    }
-}
-
-static void broadcast_mesh_packet(void)
-{
-    if (!s_mesh_ready) return;
-    if (g_cfg.beat_role == 2) return; /* Forced Follower */
-    scales_beat_pkt_t pkt;
-    if (s_mtx && xSemaphoreTake(s_mtx, pdMS_TO_TICKS(10)) == pdTRUE) {
-        pkt.magic       = 0xA5B3;
-        pkt.ver         = 1;
-        pkt.flags       = (s_st.beat_hit ? 1 : 0) | (s_st.drop_now ? 2 : 0);
-        pkt.bpm_x10     = s_st.bpm_x10;
-        pkt.beat_phase  = s_st.beat_phase;
-        pkt.camelot_idx = s_st.camelot_idx;
-        pkt.key_conf    = s_st.key_conf;
-        pkt.energy      = s_st.energy;
-        pkt.spl         = s_st.spl;
-        pkt.phrase      = (uint8_t)s_st.phrase;
-        pkt.scale_mask  = s_st.scale_mask;
-        memcpy(pkt.eq, s_st.eq, FREQ_EQ_BINS);
-        s_st.mesh_tx_active = true;
-        xSemaphoreGive(s_mtx);
-        esp_now_send(BROADCAST_MAC, (const uint8_t *)&pkt, sizeof(pkt));
+    if (s_st.bpm_x10 >= 200) {
+        float live = (float)s_st.bpm_x10 * 0.1f;
+        float tgt  = (float)s_st.target_bpm_x10 * 0.1f;
+        float pct  = ((tgt - live) / live) * 100.0f;
+        if (pct > 50.0f) pct = 50.0f;
+        if (pct < -50.0f) pct = -50.0f;
+        s_st.pitch_pct_x100 = (int16_t)(pct * 100.0f);
+    } else {
+        s_st.pitch_pct_x100 = 0;
     }
 }
 
 /* =========================================================================
- * ON-CHIP I2S MICROPHONE + GOERTZEL 12-SEMITONE CHROMAGRAM & BPM/DROP DSP
+ * ON-CHIP I2S MICROPHONE + GOERTZEL CHROMAGRAM, BPM & SOUNDCHECK DSP
  * ========================================================================= */
 #if BOARD_MIC_TYPE != MIC_NONE
 static i2s_chan_handle_t s_i2s_rx = NULL;
 
 static void init_mic_codec(void)
 {
-    /* Reuse shared I2C0 bus from input_hal (prevents pin clash on T-Deck GPIO 18/8) */
     i2c_master_bus_handle_t bus = (i2c_master_bus_handle_t)input_hal_get_i2c_bus();
     if (!bus) {
         i2c_master_bus_config_t bc = {
@@ -214,7 +187,6 @@ static void init_mic_codec(void)
         };
         i2c_master_dev_handle_t dev = NULL;
         if (i2c_master_bus_add_device(bus, &dc, &dev) == ESP_OK) {
-            /* ES8311 minimal wake + ADC PGA enable */
             const uint8_t seq[][2] = {
                 {0x00, 0x80}, {0x01, 0x3F}, {0x02, 0x00}, {0x0D, 0x01},
                 {0x0E, 0x02}, {0x14, 0x1A}, {0x17, 0xBF}, {0x1C, 0x6A},
@@ -261,12 +233,11 @@ static void init_mic_codec(void)
             i2s_channel_enable(s_i2s_rx) == ESP_OK) {
             s_st.mic_active = true;
             s_st.source = FREQ_SRC_MIC;
-            ESP_LOGI(TAG, "Live 16kHz I2S Microphone DSP active");
+            ESP_LOGI(TAG, "Live 16kHz Standalone Mic DSP active");
         }
     }
 }
 
-/* Goertzel single-frequency power detector */
 static float goertzel_mag(const float *x, int N, float freq_hz)
 {
     float w = 2.0f * (float)M_PI * freq_hz / 16000.0f;
@@ -285,7 +256,7 @@ static float goertzel_mag(const float *x, int N, float freq_hz)
 static void classify_camelot_from_chroma(const float chroma[12], uint8_t *out_idx, uint8_t *out_conf)
 {
     float best = -1e9f, second = -1e9f;
-    uint8_t best_idx = 7; /* 8A / Am default */
+    uint8_t best_idx = 7;
     for (int k = 0; k < 24; k++) {
         uint8_t root = CAMELOT_ROOT[k];
         const float *tmpl = (k < 12) ? KS_MIN : KS_MAJ;
@@ -317,17 +288,6 @@ static void freq_dsp_task(void *arg)
     init_mic_codec();
     static int16_t pcm[256];
     static float   xf[256];
-    /* Chroma analysis runs on a 2048-sample (128 ms) Hann-windowed history: 7.8 Hz bin
-     * width, enough to separate semitones from C4 upward (a 256-sample frame cannot:
-     * 62.5 Hz resolution smeared every note of the C3 octave into its neighbours). */
-#define CHROMA_N 2048
-    static int16_t ring[CHROMA_N];
-    static float   hann[CHROMA_N];
-    static float   wbuf[CHROMA_N];
-    static int     ring_pos = 0;
-    static bool    ring_full = false;
-    for (int i = 0; i < CHROMA_N; i++) hann[i] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * (float)i / (float)(CHROMA_N - 1));
-    /* Reference octave C3..B3; analysed at x2 (C4) and x4 (C5) */
     static const float NOTE_HZ[12] = {
         130.81f,138.59f,146.83f,155.56f,164.81f,174.61f,
         185.00f,196.00f,207.65f,220.00f,233.08f,246.94f
@@ -346,32 +306,45 @@ static void freq_dsp_task(void *arg)
         last_tick_ms = now;
 
 #if BOARD_MIC_TYPE != MIC_NONE
-        if (s_st.mic_active && s_i2s_rx && (now - s_last_mesh_rx_ms > 2000ULL)) {
+        if (s_st.mic_active && s_i2s_rx) {
             size_t br = 0;
             if (i2s_channel_read(s_i2s_rx, pcm, sizeof(pcm), &br, pdMS_TO_TICKS(40)) == ESP_OK && br >= 256) {
+                /* Feed 4-second PSRAM ring buffer for TrackID clip capture */
+                if (s_pcm_ring) {
+                    size_t ns = br / sizeof(int16_t);
+                    for (size_t i = 0; i < ns; i++) {
+                        s_pcm_ring[s_pcm_head++] = pcm[i];
+                        if (s_pcm_head >= PCM_RING_SAMPLES) { s_pcm_head = 0; s_pcm_filled = true; }
+                    }
+                }
+
                 float rms_acc = 0.0f;
                 for (int i = 0; i < 256; i++) {
                     float v = (float)pcm[i] / 32768.0f;
                     xf[i] = v;
                     rms_acc += v * v;
-                    ring[ring_pos] = pcm[i];
-                    ring_pos = (ring_pos + 1) % CHROMA_N;
                 }
-                if (ring_pos < 256) ring_full = true;
                 float rms = sqrtf(rms_acc / 256.0f);
                 float spl_val = fminf(100.0f, rms * 420.0f);
+                float db_est = (rms > 0.0005f) ? (108.0f + 20.0f * log10f(rms)) : 48.0f;
+                if (db_est < 48.0f) db_est = 48.0f;
+                if (db_est > 114.0f) db_est = 114.0f;
+                if (db_est > s_peak_db_f) s_peak_db_f = db_est;
+                else s_peak_db_f = s_peak_db_f * 0.985f + db_est * 0.015f;
 
-                /* 12-band equalizer + bass onset */
                 uint8_t eq_loc[FREQ_EQ_BINS];
                 float bass_e = 0.0f;
+                int low_s = 0, mid_s = 0, hi_s = 0;
                 for (int b = 0; b < FREQ_EQ_BINS; b++) {
                     float m = goertzel_mag(xf, 256, EQ_HZ[b]) * 650.0f;
                     if (b < 2) bass_e += m;
                     if (m > 100.0f) m = 100.0f;
                     eq_loc[b] = (uint8_t)m;
+                    if (b < 4) low_s += eq_loc[b];
+                    else if (b < 8) mid_s += eq_loc[b];
+                    else hi_s += eq_loc[b];
                 }
 
-                /* Sub-bass onset BPM estimator & Drop detector */
                 bool onset = (bass_e > bass_ema * 1.55f && bass_e > 16.0f && (now - last_onset_ms) > 310ULL);
                 bass_ema = bass_ema * 0.90f + bass_e * 0.10f;
                 if (onset) {
@@ -390,23 +363,11 @@ static void freq_dsp_task(void *arg)
                 }
                 energy_slow = energy_slow * 0.97f + spl_val * 0.03f;
 
-                /* Advance the beat clock between onsets (it previously stayed at 0,
-                 * which pinned beat_hit permanently on in mic mode). */
-                s_phase_f += (s_bpm_f / 60.0f) * dt;
-                while (s_phase_f >= 1.0f) s_phase_f -= 1.0f;
-
-                /* Chromagram (every 4th frame ~ 15 Hz, on the long windowed history) */
-                if (ring_full && (loop % 4) == 0 && spl_val > 6.0f) {
-                    float mean = 0.0f;
-                    for (int i = 0; i < CHROMA_N; i++) mean += (float)ring[(ring_pos + i) % CHROMA_N];
-                    mean /= (float)CHROMA_N;
-                    for (int i = 0; i < CHROMA_N; i++) {
-                        wbuf[i] = ((float)ring[(ring_pos + i) % CHROMA_N] - mean) * (1.0f / 32768.0f) * hann[i];
-                    }
+                if ((loop % 3) == 0 && spl_val > 6.0f) {
                     for (int n = 0; n < 12; n++) {
-                        float c = goertzel_mag(wbuf, CHROMA_N, NOTE_HZ[n] * 2.0f)
-                                + goertzel_mag(wbuf, CHROMA_N, NOTE_HZ[n] * 4.0f) * 0.8f;
-                        s_chroma_ema[n] = s_chroma_ema[n] * 0.80f + c * 0.20f * 2.0f; /* ~same scale as before */
+                        float c = goertzel_mag(xf, 256, NOTE_HZ[n])
+                                + goertzel_mag(xf, 256, NOTE_HZ[n] * 2.0f) * 0.85f;
+                        s_chroma_ema[n] = s_chroma_ema[n] * 0.86f + c * 0.14f;
                     }
                 }
 
@@ -418,14 +379,19 @@ static void freq_dsp_task(void *arg)
                 if (s_mtx && xSemaphoreTake(s_mtx, pdMS_TO_TICKS(15)) == pdTRUE) {
                     s_st.source      = FREQ_SRC_MIC;
                     s_st.bpm_x10     = (uint16_t)(s_bpm_f * 10.0f);
+                    update_pitch_calc_locked();
                     s_st.spl         = (uint8_t)spl_val;
+                    s_st.spl_db      = (uint8_t)db_est;
+                    s_st.peak_db     = (uint8_t)s_peak_db_f;
+                    s_st.low_pct     = (uint8_t)(low_s / 4);
+                    s_st.mid_pct     = (uint8_t)(mid_s / 4);
+                    s_st.high_pct    = (uint8_t)(hi_s / 4);
                     s_st.energy      = (uint8_t)fminf(100.0f, bass_e * 0.8f + spl_val * 0.4f);
                     s_st.beat_hit    = onset || (s_phase_f < 0.14f);
-                    s_st.beat_phase  = (uint8_t)(s_phase_f * 255.0f);
                     s_st.drop_now    = (now < s_drop_until_ms);
                     s_st.camelot_idx = k_idx;
                     s_st.key_conf    = k_conf;
-                    s_st.scale_mask  = freq_scale_mask_for_key(k_idx);
+                    s_st.scale_mask  = freq_scale_mask_for_mode(CAMELOT_ROOT[k_idx], s_st.scale_mode);
                     for (int i = 0; i < 12; i++) {
                         s_st.chroma[i] = (uint8_t)fminf(100.0f, s_chroma_ema[i] * 900.0f);
                     }
@@ -435,35 +401,36 @@ static void freq_dsp_task(void *arg)
                                   (spl_val < 18.0f) ? PHRASE_BREAK : PHRASE_GROOVE;
                     xSemaphoreGive(s_mtx);
                 }
-                if ((loop % 2) == 0) broadcast_mesh_packet();
                 continue;
             }
         }
 #endif
 
-        /* Fallback / Follower / Tap-Tempo Beat Phase Clock */
+        /* Standalone Tap-Tempo & Reference Clock (no-mic boards like CYD / T-Dongle) */
         float bps = s_bpm_f / 60.0f;
         s_phase_f += bps * dt;
         bool wrapped = false;
         while (s_phase_f >= 1.0f) { s_phase_f -= 1.0f; wrapped = true; }
 
-        bool mesh_live = (now - s_last_mesh_rx_ms) < 2500ULL;
-        bool web_live  = (now - s_last_web_rx_ms)  < 2500ULL;
-
+        bool web_live = (now - s_last_web_rx_ms) < 2500ULL;
         if (s_mtx && xSemaphoreTake(s_mtx, pdMS_TO_TICKS(15)) == pdTRUE) {
-            if (!mesh_live && !web_live) {
-                s_st.source         = FREQ_SRC_TAP;
-                s_st.mesh_rx_locked = false;
-                s_st.bpm_x10        = (uint16_t)(s_bpm_f * 10.0f);
-                s_st.beat_phase     = (uint8_t)(s_phase_f * 255.0f);
-                s_st.beat_hit       = wrapped || (s_phase_f < 0.16f);
-                s_st.drop_now       = (now < s_drop_until_ms);
-                s_st.scale_mask     = freq_scale_mask_for_key(s_st.camelot_idx);
-                /* Rhythmic darkwave synthwave bars synced to live BPM clock when in Tap/Ref mode */
+            if (!web_live) {
+                s_st.source     = FREQ_SRC_TAP;
+                s_st.bpm_x10    = (uint16_t)(s_bpm_f * 10.0f);
+                update_pitch_calc_locked();
+                s_st.beat_phase = (uint8_t)(s_phase_f * 255.0f);
+                s_st.beat_hit   = wrapped || (s_phase_f < 0.16f);
+                s_st.drop_now   = (now < s_drop_until_ms);
+                s_st.scale_mask = freq_scale_mask_for_mode(CAMELOT_ROOT[s_st.camelot_idx], s_st.scale_mode);
                 float beat_env = expf(-s_phase_f * 3.8f);
-                s_st.energy = (uint8_t)(28 + 65 * beat_env);
-                s_st.spl    = (uint8_t)(22 + 52 * beat_env);
-                s_st.phrase = s_st.drop_now ? PHRASE_DROP : PHRASE_GROOVE;
+                s_st.energy   = (uint8_t)(28 + 65 * beat_env);
+                s_st.spl      = (uint8_t)(22 + 52 * beat_env);
+                s_st.spl_db   = (uint8_t)(62 + 24 * beat_env);
+                s_st.peak_db  = 86;
+                s_st.low_pct  = (uint8_t)(45 + 40 * beat_env);
+                s_st.mid_pct  = (uint8_t)(38 + 24 * beat_env);
+                s_st.high_pct = (uint8_t)(30 + 18 * beat_env);
+                s_st.phrase   = s_st.drop_now ? PHRASE_DROP : PHRASE_GROOVE;
                 for (int i = 0; i < FREQ_EQ_BINS; i++) {
                     float w = 0.5f + 0.5f * sinf((float)now * 0.004f + (float)i * 0.65f);
                     float boost = (i < 3) ? beat_env : (0.35f + 0.65f * w);
@@ -482,13 +449,28 @@ esp_err_t freq_engine_init(void)
 {
     s_mtx = xSemaphoreCreateMutex();
     memset(&s_st, 0, sizeof(s_st));
-    s_st.bpm_x10     = 1280;
-    s_st.camelot_idx = 7; /* 8A / Am default */
-    s_st.key_conf    = 88;
-    s_st.scale_mask  = freq_scale_mask_for_key(7);
-    s_st.phrase      = PHRASE_GROOVE;
+    s_st.bpm_x10        = 1280;
+    s_st.target_bpm_x10 = 1280;
+    s_st.camelot_idx    = 7; /* 8A / Am default */
+    s_st.scale_mode     = SCALE_NATURAL_MINOR;
+    s_st.key_conf       = 88;
+    s_st.spl_db         = 64;
+    s_st.peak_db        = 64;
+    s_st.scale_mask     = freq_scale_mask_for_key(7);
+    s_st.phrase         = PHRASE_GROOVE;
+    snprintf(s_st.last_id_status, sizeof(s_st.last_id_status), "READY // TAP TO ID OR CLIP");
 
-    xTaskCreate(freq_dsp_task, "freq_dsp", 8192, NULL, 5, NULL);
+#if BOARD_MIC_TYPE != MIC_NONE
+    /* Allocate 4-second 16kHz PCM ring buffer in PSRAM (zero internal SRAM cost) */
+    s_pcm_ring = (int16_t *)heap_caps_malloc(PCM_RING_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    if (s_pcm_ring) {
+        memset(s_pcm_ring, 0, PCM_RING_SAMPLES * sizeof(int16_t));
+        ESP_LOGI(TAG, "PSRAM 4s TrackID PCM buffer allocated (%u KB)",
+                 (unsigned)((PCM_RING_SAMPLES * sizeof(int16_t)) / 1024));
+    }
+#endif
+
+    xTaskCreate(freq_dsp_task, "obsidia_audio", 6144, NULL, 5, NULL);
     return ESP_OK;
 }
 
@@ -515,10 +497,32 @@ void freq_tap_tempo(void)
     s_phase_f = 0.0f;
     if (s_mtx && xSemaphoreTake(s_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
         s_st.bpm_x10 = (uint16_t)(s_bpm_f * 10.0f);
+        update_pitch_calc_locked();
         s_st.beat_hit = true;
         xSemaphoreGive(s_mtx);
     }
-    broadcast_mesh_packet();
+}
+
+void freq_toggle_half_double(void)
+{
+    if (s_bpm_f < 105.0f) s_bpm_f *= 2.0f;
+    else s_bpm_f *= 0.5f;
+    if (s_mtx && xSemaphoreTake(s_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
+        s_st.bpm_x10 = (uint16_t)(s_bpm_f * 10.0f);
+        update_pitch_calc_locked();
+        xSemaphoreGive(s_mtx);
+    }
+}
+
+void freq_step_target_bpm(int delta_bpm)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(20)) != pdTRUE) return;
+    int next = (int)s_st.target_bpm_x10 + delta_bpm * 10;
+    if (next < 700) next = 700;
+    if (next > 1900) next = 1900;
+    s_st.target_bpm_x10 = (uint16_t)next;
+    update_pitch_calc_locked();
+    xSemaphoreGive(s_mtx);
 }
 
 void freq_step_key(int delta)
@@ -527,20 +531,28 @@ void freq_step_key(int delta)
     int next = ((int)s_st.camelot_idx + delta) % 24;
     if (next < 0) next += 24;
     s_st.camelot_idx = (uint8_t)next;
-    s_st.scale_mask  = freq_scale_mask_for_key((uint8_t)next);
+    s_st.scale_mode  = (next < 12) ? SCALE_NATURAL_MINOR : SCALE_MAJOR;
+    s_st.scale_mask  = freq_scale_mask_for_mode(CAMELOT_ROOT[next], s_st.scale_mode);
     s_st.key_conf    = 95;
     xSemaphoreGive(s_mtx);
-    broadcast_mesh_packet();
 }
 
 void freq_set_camelot(uint8_t idx)
 {
     if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(20)) != pdTRUE) return;
     s_st.camelot_idx = idx % 24;
-    s_st.scale_mask  = freq_scale_mask_for_key(s_st.camelot_idx);
+    s_st.scale_mode  = (s_st.camelot_idx < 12) ? SCALE_NATURAL_MINOR : SCALE_MAJOR;
+    s_st.scale_mask  = freq_scale_mask_for_mode(CAMELOT_ROOT[s_st.camelot_idx], s_st.scale_mode);
     s_st.key_conf    = 95;
     xSemaphoreGive(s_mtx);
-    broadcast_mesh_packet();
+}
+
+void freq_cycle_scale_mode(void)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(20)) != pdTRUE) return;
+    s_st.scale_mode = (freq_scale_mode_t)((s_st.scale_mode + 1) % SCALE_MODE_COUNT);
+    s_st.scale_mask = freq_scale_mask_for_mode(CAMELOT_ROOT[s_st.camelot_idx], s_st.scale_mode);
+    xSemaphoreGive(s_mtx);
 }
 
 void freq_tag_trackid(void)
@@ -556,10 +568,36 @@ void freq_tag_trackid(void)
     t->camelot_idx = s_st.camelot_idx;
     t->energy      = s_st.energy;
     t->phrase      = (uint8_t)s_st.phrase;
+    snprintf(t->label, sizeof(t->label), "ID #%u (%s)", (unsigned)s_st.tag_count, freq_camelot_code(t->camelot_idx));
     s_drop_until_ms = now_ms() + 900ULL;
     xSemaphoreGive(s_mtx);
-    ESP_LOGI(TAG, "TrackID tagged: %.1f BPM | %s (%s)",
-             (float)t->bpm_x10 * 0.1f, freq_camelot_code(t->camelot_idx), freq_key_name(t->camelot_idx));
+}
+
+void freq_set_last_id_status(const char *status, const char *tag_label)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(30)) != pdTRUE) return;
+    if (status) snprintf(s_st.last_id_status, sizeof(s_st.last_id_status), "%s", status);
+    if (tag_label && s_st.tag_count > 0) {
+        snprintf(s_st.tags[s_st.tag_count - 1].label, sizeof(s_st.tags[0].label), "%s", tag_label);
+    }
+    xSemaphoreGive(s_mtx);
+}
+
+size_t freq_copy_recent_pcm(int16_t *dst, size_t max_samples)
+{
+    if (!dst || !s_pcm_ring || max_samples == 0) return 0;
+    size_t avail = s_pcm_filled ? PCM_RING_SAMPLES : s_pcm_head;
+    if (avail == 0) return 0;
+    size_t n = (avail < max_samples) ? avail : max_samples;
+    size_t start = (s_pcm_head + PCM_RING_SAMPLES - n) % PCM_RING_SAMPLES;
+    size_t first = PCM_RING_SAMPLES - start;
+    if (first >= n) {
+        memcpy(dst, &s_pcm_ring[start], n * sizeof(int16_t));
+    } else {
+        memcpy(dst, &s_pcm_ring[start], first * sizeof(int16_t));
+        memcpy(&dst[first], &s_pcm_ring[0], (n - first) * sizeof(int16_t));
+    }
+    return n;
 }
 
 void freq_ingest_web_audio(uint16_t bpm_x10, uint8_t camelot_idx, uint8_t energy,
@@ -571,13 +609,13 @@ void freq_ingest_web_audio(uint16_t bpm_x10, uint8_t camelot_idx, uint8_t energy
     if (bpm_x10 >= 600 && bpm_x10 <= 2000) {
         s_st.bpm_x10 = bpm_x10;
         s_bpm_f = (float)bpm_x10 * 0.1f;
+        update_pitch_calc_locked();
     }
     s_st.camelot_idx = camelot_idx % 24;
-    s_st.scale_mask  = freq_scale_mask_for_key(s_st.camelot_idx);
+    s_st.scale_mask  = freq_scale_mask_for_mode(CAMELOT_ROOT[s_st.camelot_idx], s_st.scale_mode);
     s_st.energy      = energy;
     s_st.spl         = spl;
     s_st.key_conf    = 92;
     if (eq) memcpy(s_st.eq, eq, FREQ_EQ_BINS);
     xSemaphoreGive(s_mtx);
-    broadcast_mesh_packet();
 }

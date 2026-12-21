@@ -64,7 +64,7 @@ static int tool_count_for(int pil)
     switch (pil) {
     case PIL_BLUE:   return 4;
     case PIL_RED:    return 3;
-    case PIL_AUDIO:  return 3;
+    case PIL_AUDIO:  return 4;
     case PIL_LORA:   return 2;
     case PIL_SYSTEM: return 1;
     default:         return 1;
@@ -430,11 +430,12 @@ static void get_tool_meta(int pil, int tool, const char **name, const char **des
         "Client probe requests & saved SSIDs",
         "Authorized OBSIDIA-LAB IDS test beacon"
     };
-    static const char *a_n[] = { "BPM // KEY", "SPECTRUM", "SETLIST" };
+    static const char *a_n[] = { "TRACK ID", "BPM // PITCH", "CAMELOT // KEYS", "SOUNDCHECK RTA" };
     static const char *a_d[] = {
-        "Live mic BPM, Camelot key & mix wheel",
-        "Real-time frequency bars & booth SPL",
-        "Bookmark tracks to SD & beat mesh"
+        "1-tap TrackID clip (.wav) & setlist log",
+        "Live BPM, Tap-Tempo & CDJ Pitch % calc",
+        "Camelot mix moves & glowing piano scales",
+        "12-band RTA, Low/Mid/High & Booth dB SPL"
     };
     static const char *l_n[] = { "MESH CHAT", "NODES // RF" };
     static const char *l_d[] = {
@@ -443,7 +444,7 @@ static void get_tool_meta(int pil, int tool, const char **name, const char **des
     };
     if (pil == PIL_BLUE)  { *name = b_n[tool % 4]; *desc = b_d[tool % 4]; return; }
     if (pil == PIL_RED)   { *name = r_n[tool % 3]; *desc = r_d[tool % 3]; return; }
-    if (pil == PIL_AUDIO) { *name = a_n[tool % 3]; *desc = a_d[tool % 3]; return; }
+    if (pil == PIL_AUDIO) { *name = a_n[tool % 4]; *desc = a_d[tool % 4]; return; }
     if (pil == PIL_LORA)  { *name = l_n[tool % 2]; *desc = l_d[tool % 2]; return; }
     *name = "SYSTEM"; *desc = "Web Deck AP, Brightness & SD Card";
 }
@@ -827,112 +828,190 @@ static void draw_lab_beacon(const rf_state_t *rf, const lora_state_t *lr)
     gfx_rtext_center(SCREEN_W / 2, 193, on ? "[ STOP LAB BEACON ]" : "[ ARM LAB BEACON ]", OB_BG, RFONT_MD);
 }
 
+static void draw_dj_trackid(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
+{
+    draw_top_bar(rf, lr, "TRACK ID // LOG", true, OB_VIOLET);
+
+    draw_cyber_box(8, 32, SCREEN_W - 16, 46, OB_SURF2, OB_VIOLET, OB_GOLD, 8);
+    char top[48];
+    snprintf(top, sizeof(top), "%u.%u BPM // %s %s // %s",
+             fq ? fq->bpm_x10 / 10 : 0, fq ? fq->bpm_x10 % 10 : 0,
+             fq ? freq_camelot_code(fq->camelot_idx) : "--",
+             fq ? freq_key_name(fq->camelot_idx) : "",
+             (fq && fq->mic_active) ? "MIC LIVE" : "TAP");
+    gfx_rtext(16, 38, top, OB_GOLD, RFONT_MD);
+    gfx_rtext(16, 58, (fq && fq->last_id_status[0]) ? fq->last_id_status : "READY // TAP TO CLIP", OB_TEXT, RFONT_SM);
+
+    int y = 84;
+    int cnt = fq ? fq->tag_count : 0;
+    int shown = 0;
+    for (int i = cnt - 1; i >= 0 && shown < 3; i--, shown++) {
+        const trackid_tag_t *t = &fq->tags[i];
+        draw_cyber_box(8, y, SCREEN_W - 16, 32, OB_SURF, OB_BDR_DIM, OB_VIOLET, 5);
+        gfx_rtext(16, y + 4, t->label[0] ? t->label : "TRACK CLIP", OB_TEXT, RFONT_SM);
+        char meta[40];
+        snprintf(meta, sizeof(meta), "%u.%u BPM // %s %s",
+                 t->bpm_x10 / 10, t->bpm_x10 % 10,
+                 freq_camelot_code(t->camelot_idx), freq_key_name(t->camelot_idx));
+        gfx_rtext(16, y + 17, meta, OB_MUTED, RFONT_SM);
+        char ts[16];
+        snprintf(ts, sizeof(ts), "%02lu:%02lu", (unsigned long)(t->ts_sec / 60), (unsigned long)(t->ts_sec % 60));
+        gfx_rtext_right(SCREEN_W - 16, y + 10, ts, OB_GOLD, RFONT_SM);
+        y += 35;
+    }
+    if (shown == 0) {
+        draw_cyber_box(12, 92, SCREEN_W - 24, 84, OB_SURF, OB_BDR, OB_VIOLET, 8);
+        gfx_rtext_center(SCREEN_W / 2, 110, "NO TRACKS LOGGED YET", OB_VIOLET, RFONT_MD);
+        gfx_rtext_center(SCREEN_W / 2, 134, "SAVES 4s .WAV + YOUTUBE CHAPTERS", OB_MUTED, RFONT_SM);
+        gfx_rtext_center(SCREEN_W / 2, 152, "TO /sdcard/OBSIDIA/clips/", OB_GOLD, RFONT_SM);
+    }
+
+    gfx_fill_rect(14, SCREEN_H - 38, SCREEN_W - 28, 30, OB_VIOLET);
+    gfx_rect(12, SCREEN_H - 40, SCREEN_W - 24, 34, OB_CRIMSON);
+    gfx_rtext_center(SCREEN_W / 2, SCREEN_H - 30, "[ 1-TAP TRACK ID + WAV CLIP ]", OB_BG, RFONT_MD);
+}
+
 static void draw_dj_deck(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
 {
-    draw_top_bar(rf, lr, "DJ // DECK", true, OB_VIOLET);
+    draw_top_bar(rf, lr, "BPM // PITCH", true, OB_VIOLET);
     bool hit = fq && fq->beat_hit;
-    draw_cyber_box(8, 34, 148, 108, OB_SURF, hit ? OB_GOLD : OB_BDR, hit ? OB_GOLD : OB_CRIMSON, 10);
-    gfx_rtext(18, 44, fq ? freq_source_name(fq->source) : "LIVE BPM", OB_MUTED, RFONT_SM);
+
+    draw_cyber_box(8, 34, 148, 114, OB_SURF, hit ? OB_GOLD : OB_BDR, hit ? OB_GOLD : OB_CRIMSON, 10);
+    gfx_rtext(18, 42, "LIVE BPM", OB_MUTED, RFONT_SM);
     char bstr[16];
     if (fq && fq->bpm_x10 >= 200) snprintf(bstr, sizeof(bstr), "%u.%u", fq->bpm_x10 / 10, fq->bpm_x10 % 10);
     else snprintf(bstr, sizeof(bstr), "--.-");
-    gfx_rtext(18, 66, bstr, hit ? OB_GOLD : OB_TEXT, RFONT_LG);
-    /* 4-step beat phase indicator */
-    int ph = fq ? (fq->beat_phase * 4) / 256 : 0;
-    for (int i = 0; i < 4; i++) gfx_fill_rect(18 + i * 30, 96, 24, 6, (i == ph) ? OB_GOLD : OB_BDR_DIM);
-    gfx_rtext(18, 112, "CLICK = TAP TEMPO", OB_CRIMSON, RFONT_SM);
+    gfx_rtext(18, 62, bstr, hit ? OB_GOLD : OB_TEXT, RFONT_LG);
+    gfx_fill_rect(16, 114, 62, 24, OB_VIOLET);
+    gfx_rtext_center(47, 120, "TAP", OB_BG, RFONT_SM);
+    draw_cyber_box(84, 114, 64, 24, OB_INSET, OB_GOLD, OB_GOLD, 4);
+    gfx_rtext_center(116, 120, "1/2|2x", OB_GOLD, RFONT_SM);
 
-    draw_cyber_box(164, 34, 148, 108, OB_SURF, OB_VIOLET, OB_VIOLET, 10);
-    char kc[24];
-    snprintf(kc, sizeof(kc), "KEY  %u%%", (unsigned)(fq ? fq->key_conf : 0));
-    gfx_rtext(174, 44, kc, OB_MUTED, RFONT_SM);
-    char kstr[20];
-    if (fq) snprintf(kstr, sizeof(kstr), "%s %s", freq_camelot_code(fq->camelot_idx), freq_key_name(fq->camelot_idx));
-    else snprintf(kstr, sizeof(kstr), "--");
-    gfx_rtext(174, 66, kstr, OB_VIOLET, RFONT_LG);
-    uint8_t m1 = 0, p1 = 0, rel = 0;
-    if (fq) freq_harmonic_neighbors(fq->camelot_idx, &m1, &p1, &rel);
-    char mix[32];
-    snprintf(mix, sizeof(mix), "MIX: %s / %s / %s",
-             freq_camelot_code(m1), freq_camelot_code(p1), freq_camelot_code(rel));
-    gfx_rtext(174, 96, mix, OB_GOLD, RFONT_SM);
-    gfx_rtext(174, 112, "< > = SET KEY", OB_CRIMSON, RFONT_SM);
+    draw_cyber_box(164, 34, 148, 114, OB_SURF, OB_VIOLET, OB_VIOLET, 10);
+    gfx_rtext(174, 42, "CDJ PITCH CALC", OB_MUTED, RFONT_SM);
+    int p100 = fq ? fq->pitch_pct_x100 : 0;
+    char pstr[20];
+    snprintf(pstr, sizeof(pstr), "%+d.%02d%%", p100 / 100, (p100 < 0 ? -p100 : p100) % 100);
+    uint16_t pcol = (p100 == 0) ? OB_EMERALD : (p100 > 600 || p100 < -600) ? OB_CRIMSON : OB_GOLD;
+    gfx_rtext(174, 62, pstr, pcol, RFONT_LG);
 
-    draw_cyber_box(8, 150, SCREEN_W - 16, 80, OB_SURF, OB_BDR, OB_VIOLET, 8);
-    static const char *NOTE[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
+    char tstr[24];
+    snprintf(tstr, sizeof(tstr), "TGT %u.0", fq ? fq->target_bpm_x10 / 10 : 128);
+    draw_cyber_box(172, 114, 30, 24, OB_INSET, OB_CRIMSON, OB_CRIMSON, 4);
+    gfx_rtext_center(187, 120, "-", OB_TEXT, RFONT_MD);
+    gfx_rtext_center(238, 120, tstr, OB_TEXT, RFONT_SM);
+    draw_cyber_box(274, 114, 30, 24, OB_INSET, OB_EMERALD, OB_EMERALD, 4);
+    gfx_rtext_center(289, 120, "+", OB_TEXT, RFONT_MD);
+
+    draw_cyber_box(8, 156, SCREEN_W - 16, 74, OB_SURF, OB_BDR, OB_VIOLET, 8);
     for (int i = 0; i < 12; i++) {
         int val = fq ? fq->chroma[i] : 0;
-        int bh = (val * 46) / 100;
-        if (bh < 4) bh = 4;
+        int bh = (val * 50) / 100;
+        if (bh < 5) bh = 5;
         int bx = 20 + i * 24;
-        bool in_scale = fq && (fq->scale_mask & (1U << i));
-        uint16_t bc = in_scale ? OB_VIOLET : OB_BDR;
-        gfx_fill_rect(bx, 208 - bh, 16, bh, bc);
-        gfx_hline(bx, 208 - bh, 16, in_scale ? OB_TEXT : OB_MUTED);
-        gfx_rtext_center(bx + 8, 211, NOTE[i], in_scale ? OB_GOLD : OB_MUTED, RFONT_SM);
+        uint16_t bc = (i % 3 == 0) ? OB_CRIMSON : (i % 3 == 1) ? OB_VIOLET : OB_GOLD;
+        gfx_fill_rect(bx, 220 - bh, 16, bh, bc);
+        gfx_hline(bx, 220 - bh, 16, OB_TEXT);
+    }
+}
+
+static void draw_dj_scales(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
+{
+    draw_top_bar(rf, lr, "CAMELOT // SCALES", true, OB_VIOLET);
+
+    uint8_t k = fq ? fq->camelot_idx : 7;
+    uint8_t m1 = 0, p1 = 0, rel = 0;
+    freq_harmonic_neighbors(k, &m1, &p1, &rel);
+    uint8_t boost = freq_camelot_boost(k);
+
+    draw_cyber_box(8, 32, SCREEN_W - 16, 56, OB_SURF, OB_VIOLET, OB_GOLD, 8);
+    draw_cyber_box(14, 42, 26, 36, OB_INSET, OB_CRIMSON, OB_CRIMSON, 4);
+    gfx_rtext_center(27, 52, "<", OB_TEXT, RFONT_MD);
+    char kstr[20];
+    snprintf(kstr, sizeof(kstr), "%s %s", freq_camelot_code(k), freq_key_name(k));
+    gfx_rtext(48, 46, kstr, OB_GOLD, RFONT_LG);
+    draw_cyber_box(140, 42, 26, 36, OB_INSET, OB_CRIMSON, OB_CRIMSON, 4);
+    gfx_rtext_center(153, 52, ">", OB_TEXT, RFONT_MD);
+
+    char s1[24], s2[24], s3[24];
+    snprintf(s1, sizeof(s1), "SMOOTH: %s/%s", freq_camelot_code(m1), freq_camelot_code(p1));
+    snprintf(s2, sizeof(s2), "MOOD:   %s", freq_camelot_code(rel));
+    snprintf(s3, sizeof(s3), "BOOST:  %s", freq_camelot_code(boost));
+    gfx_rtext(176, 37, s1, OB_CYAN, RFONT_SM);
+    gfx_rtext(176, 53, s2, OB_VIOLET, RFONT_SM);
+    gfx_rtext(176, 69, s3, OB_EMERALD, RFONT_SM);
+
+    char smode[40];
+    snprintf(smode, sizeof(smode), "SCALE: %s  (TAP TO CYCLE)",
+             fq ? freq_scale_mode_name(fq->scale_mode) : "NAT MINOR");
+    draw_cyber_box(8, 94, SCREEN_W - 16, 26, OB_SURF2, OB_GOLD, OB_GOLD, 6);
+    gfx_rtext_center(SCREEN_W / 2, 100, smode, OB_GOLD, RFONT_SM);
+
+    draw_cyber_box(8, 126, SCREEN_W - 16, 104, OB_INSET, OB_BDR, OB_VIOLET, 8);
+    uint16_t mask = fq ? fq->scale_mask : 0x05ADU;
+    uint8_t root = freq_camelot_root(k);
+    static const uint8_t WHITE_PC[7] = { 0, 2, 4, 5, 7, 9, 11 };
+    static const char   *WHITE_NM[7] = { "C","D","E","F","G","A","B" };
+    static const int8_t  BLACK_PC[6] = { 1, 3, -1, 6, 8, 10 };
+
+    int kw = 40, kx0 = 20, ky0 = 136, kh = 84;
+    for (int i = 0; i < 7; i++) {
+        uint8_t pc = WHITE_PC[i];
+        bool in_s = (mask & (1U << pc)) != 0;
+        bool is_r = (pc == root);
+        uint16_t fill = is_r ? OB_GOLD : in_s ? OB_VIOLET : rgb565(28, 22, 32);
+        int x = kx0 + i * kw;
+        gfx_fill_rect(x + 2, ky0, kw - 4, kh, fill);
+        gfx_rect(x + 2, ky0, kw - 4, kh, is_r ? OB_TEXT : OB_CRIMSON);
+        gfx_rtext_center(x + kw / 2, ky0 + kh - 18, WHITE_NM[i], (is_r || in_s) ? OB_BG : OB_MUTED, RFONT_SM);
+    }
+    for (int i = 0; i < 6; i++) {
+        if (BLACK_PC[i] < 0) continue;
+        uint8_t pc = (uint8_t)BLACK_PC[i];
+        bool in_s = (mask & (1U << pc)) != 0;
+        bool is_r = (pc == root);
+        uint16_t fill = is_r ? OB_GOLD : in_s ? OB_CRIMSON : OB_BG;
+        int x = kx0 + (i + 1) * kw - 12;
+        gfx_fill_rect(x, ky0, 24, 50, fill);
+        gfx_rect(x, ky0, 24, 50, is_r ? OB_TEXT : in_s ? OB_RED_GLOW : OB_BDR);
     }
 }
 
 static void draw_dj_spectrum(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
 {
-    draw_top_bar(rf, lr, "SPECTRUM // SPL", true, OB_VIOLET);
-    int spl = fq ? (int)fq->spl : 0;
-    bool red = spl > 85;
-    draw_cyber_box(8, 32, SCREEN_W - 16, 40, OB_SURF2, red ? OB_CRIMSON : OB_VIOLET, red ? OB_CRIMSON : OB_GOLD, 8);
-    char sbuf[48];
-    snprintf(sbuf, sizeof(sbuf), "BOOTH SPL: %d%%  %s", spl, red ? "// REDLINE!" : "// CLEAN");
-    gfx_rtext(18, 44, sbuf, red ? OB_CRIMSON : OB_EMERALD, RFONT_MD);
-    gfx_rtext_right(SCREEN_W - 18, 46, fq ? freq_phrase_name(fq->phrase) : "", OB_GOLD, RFONT_SM);
+    draw_top_bar(rf, lr, "SOUNDCHECK RTA", true, OB_VIOLET);
+    int db = fq ? (int)fq->spl_db : 60;
+    int pk = fq ? (int)fq->peak_db : 60;
+    const char *zone = (db >= 102) ? "REDLINE!" : (db >= 94) ? "EARPLUGS" : (db >= 85) ? "CAUTION" : "SAFE";
+    uint16_t zcol = (db >= 102) ? OB_CRIMSON : (db >= 94) ? OB_AMBER : (db >= 85) ? OB_GOLD : OB_EMERALD;
 
-    draw_cyber_box(8, 80, SCREEN_W - 16, 150, OB_SURF, OB_BDR, OB_VIOLET, 10);
-    static const char *EQ_HZ[FREQ_EQ_BINS] = { "65","110","175","260","400","620","950","1k4","2k2","3k3","4k8","6k8" };
+    draw_cyber_box(8, 32, SCREEN_W - 16, 36, OB_SURF2, zcol, zcol, 6);
+    char sbuf[48];
+    snprintf(sbuf, sizeof(sbuf), "SPL %d dB  (PK %d)  //  %s", db, pk, zone);
+    gfx_rtext(16, 42, sbuf, zcol, RFONT_MD);
+
+    draw_cyber_box(8, 74, SCREEN_W - 16, 102, OB_SURF, OB_BDR, OB_VIOLET, 8);
     for (int i = 0; i < FREQ_EQ_BINS; i++) {
         int v = fq ? fq->eq[i] : 0;
-        int bh = (v * 110) / 100;
-        if (bh < 5) bh = 5;
+        int bh = (v * 82) / 100;
+        if (bh < 4) bh = 4;
         int bx = 20 + i * 24;
         uint16_t c = (v > 75) ? OB_CRIMSON : (v > 45) ? OB_GOLD : OB_VIOLET;
-        gfx_fill_rect(bx, 208 - bh, 16, bh, c);
-        gfx_hline(bx, 208 - bh, 16, OB_TEXT);
-        gfx_rtext_center(bx + 8, 211, EQ_HZ[i], OB_MUTED, RFONT_SM);
+        gfx_fill_rect(bx, 168 - bh, 16, bh, c);
+        gfx_hline(bx, 168 - bh, 16, OB_TEXT);
     }
-}
 
-static void draw_dj_setlist(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
-{
-    draw_top_bar(rf, lr, "SETLIST // SYNC", true, OB_VIOLET);
-    draw_cyber_box(12, 34, SCREEN_W - 24, 60, OB_SURF, OB_VIOLET, OB_CRIMSON, 8);
-    char b1[48];
-    snprintf(b1, sizeof(b1), "LIVE: %u.%u BPM  //  KEY %s",
-             fq ? fq->bpm_x10 / 10 : 0, fq ? fq->bpm_x10 % 10 : 0,
-             fq ? freq_camelot_code(fq->camelot_idx) : "--");
-    gfx_rtext(24, 42, b1, OB_GOLD, RFONT_SM);
-    char b2[48];
-    snprintf(b2, sizeof(b2), "MESH: %s  //  RX %lu",
-             (fq && fq->mesh_rx_locked) ? "FOLLOWER SYNC" : "CONDUCTOR",
-             (unsigned long)(fq ? fq->mesh_rx_pkts : 0));
-    gfx_rtext(24, 60, b2, OB_EMERALD, RFONT_SM);
-    gfx_rtext(24, 76, (rf && rf->sd_mounted) ? "LOG: /sdcard/SCALEWATCH/trackid" : "NO SD: TAGS KEPT IN RAM",
-              OB_MUTED, RFONT_SM);
-
-    /* Most recent bookmarks, newest first */
-    int n = fq ? fq->tag_count : 0;
-    for (int r = 0; r < 3 && r < n; r++) {
-        const trackid_tag_t *t = &fq->tags[n - 1 - r];
-        int y = 100 + r * 24;
-        char line[56];
-        uint32_t m = t->ts_sec / 60;
-        snprintf(line, sizeof(line), "#%d  T+%02lu:%02lu  %u.%u BPM  %s  %s", n - r,
-                 (unsigned long)(m / 60), (unsigned long)(m % 60), t->bpm_x10 / 10, t->bpm_x10 % 10,
-                 freq_camelot_code(t->camelot_idx), freq_phrase_name((freq_phrase_t)t->phrase));
-        draw_cyber_box(12, y, SCREEN_W - 24, 21, OB_SURF, OB_BDR_DIM, OB_VIOLET, 3);
-        gfx_rtext(20, y + 4, line, r == 0 ? OB_TEXT : OB_MUTED, RFONT_SM);
+    draw_cyber_box(8, 182, SCREEN_W - 16, 50, OB_SURF2, OB_BDR, OB_GOLD, 6);
+    const char *bl[3] = { "LOW", "MID", "HIGH" };
+    int bv[3] = { fq ? fq->low_pct : 0, fq ? fq->mid_pct : 0, fq ? fq->high_pct : 0 };
+    uint16_t bc[3] = { OB_CRIMSON, OB_GOLD, OB_CYAN };
+    for (int i = 0; i < 3; i++) {
+        int bx = 18 + i * 98;
+        char t[16];
+        snprintf(t, sizeof(t), "%s %d%%", bl[i], bv[i]);
+        gfx_rtext(bx, 188, t, bc[i], RFONT_SM);
+        draw_led_bar(bx, 206, 86, 12, bv[i], bc[i]);
     }
-    if (n == 0) gfx_rtext_center(SCREEN_W / 2, 128, "NO BOOKMARKS YET", OB_MUTED, RFONT_SM);
-
-    gfx_fill_rect(32, 184, SCREEN_W - 64, 34, OB_VIOLET);
-    gfx_rect(30, 182, SCREEN_W - 60, 38, OB_CRIMSON);
-    gfx_rtext_center(SCREEN_W / 2, 193, "[ BOOKMARK TRACK ]", OB_BG, RFONT_MD);
 }
 
 static void draw_lora_chat(const rf_state_t *rf, const lora_state_t *lr, uint32_t now_ms)
@@ -1257,9 +1336,10 @@ static void render_cb(void *arg)
             else if (s_tool == 1) draw_probe_osint(c->rf, c->lr);
             else draw_lab_beacon(c->rf, c->lr);
         } else if (s_pil == PIL_AUDIO) {
-            if (s_tool == 0) draw_dj_deck(c->rf, c->fq, c->lr);
-            else if (s_tool == 1) draw_dj_spectrum(c->rf, c->fq, c->lr);
-            else draw_dj_setlist(c->rf, c->fq, c->lr);
+            if (s_tool == 0) draw_dj_trackid(c->rf, c->fq, c->lr);
+            else if (s_tool == 1) draw_dj_deck(c->rf, c->fq, c->lr);
+            else if (s_tool == 2) draw_dj_scales(c->rf, c->fq, c->lr);
+            else draw_dj_spectrum(c->rf, c->fq, c->lr);
         } else if (s_pil == PIL_LORA) {
             if (s_tool == 0) draw_lora_chat(c->rf, c->lr, c->now_ms);
             else draw_lora_nodes(c->rf, c->lr);
@@ -1374,16 +1454,30 @@ static void trigger_open(uint32_t now_ms)
             rf_scales_toggle_beacon_lab();
             show_toast("LAB BEACON TOGGLED", now_ms);
         } else if (s_pil == PIL_AUDIO && s_tool == 0) {
-            freq_tap_tempo();
-        } else if (s_pil == PIL_AUDIO && s_tool == 2) {
             freq_tag_trackid();
             freq_state_t *fq = malloc(sizeof(freq_state_t));
             if (fq) {
                 freq_engine_get_state(fq);
-                sd_store_log_trackid(fq);
+                char cname[28] = {0};
+                if (sd_store_save_track_clip(fq, cname, sizeof(cname))) {
+                    char msg[40];
+                    snprintf(msg, sizeof(msg), "SAVED: %s", cname);
+                    freq_set_last_id_status(msg, cname);
+                    show_toast(msg, now_ms);
+                } else {
+                    char msg[40];
+                    snprintf(msg, sizeof(msg), "LOGGED: %u.%u BPM %s",
+                             fq->bpm_x10 / 10, fq->bpm_x10 % 10, freq_camelot_code(fq->camelot_idx));
+                    freq_set_last_id_status(msg, NULL);
+                    show_toast("TRACK TAGGED", now_ms);
+                }
                 free(fq);
             }
-            show_toast("TRACK BOOKMARKED", now_ms);
+        } else if (s_pil == PIL_AUDIO && s_tool == 1) {
+            freq_tap_tempo();
+        } else if (s_pil == PIL_AUDIO && s_tool == 2) {
+            freq_cycle_scale_mode();
+            show_toast("SCALE CHANGED", now_ms);
         } else if (s_pil == PIL_LORA && s_tool == 0) {
             if (s_chat_len > 0) send_chat(now_ms);
             else lora_mesh_cycle_mode();
@@ -1409,7 +1503,9 @@ static void nav_lr(int dir, uint32_t now_ms)
     } else if (s_lvl == LVL_TOOL_CAROUSEL) {
         int n = tool_count_for(s_pil);
         s_tool = (s_tool + n + dir) % n;
-    } else if (s_pil == PIL_AUDIO && s_tool == 0) {
+    } else if (s_pil == PIL_AUDIO && s_tool == 1) {
+        freq_step_target_bpm(dir);                 /* adjust CDJ pitch target BPM */
+    } else if (s_pil == PIL_AUDIO && s_tool == 2) {
         freq_step_key(dir);                        /* manual Camelot key override */
     } else if (s_pil == PIL_SYSTEM) {
         sys_activate((sys_row_t)s_sys_sel, dir, now_ms);
@@ -1512,13 +1608,31 @@ void obsidia_ui_handle_input(const input_event_t *ev)
             if (y < 74) trigger_open(now_ms);           /* ARM / DISARM button row */
             return;
         }
-        if ((s_pil == PIL_RED && s_tool == 2) || (s_pil == PIL_AUDIO && s_tool == 2)) {
+        if (s_pil == PIL_RED && s_tool == 2) {
             if (y >= 178) trigger_open(now_ms);         /* big action button */
             return;
         }
         if (s_pil == PIL_AUDIO && s_tool == 0) {
-            if (x >= 164 && y >= 34 && y < 142) nav_lr(x > 238 ? +1 : -1, now_ms); /* key card halves */
-            else trigger_open(now_ms);                   /* anywhere else = tap tempo */
+            if (y >= 190) trigger_open(now_ms);         /* 1-tap TrackID + WAV clip */
+            return;
+        }
+        if (s_pil == PIL_AUDIO && s_tool == 1) {
+            if (y >= 106 && y <= 146) {
+                if (x < 82) { freq_tap_tempo(); return; }
+                if (x < 156) { freq_toggle_half_double(); show_toast("1/2x / 2x BPM", now_ms); return; }
+                if (x < 210) { freq_step_target_bpm(-1); return; }
+                if (x > 266) { freq_step_target_bpm(+1); return; }
+            }
+            freq_tap_tempo();
+            return;
+        }
+        if (s_pil == PIL_AUDIO && s_tool == 2) {
+            if (y >= 34 && y <= 88) {
+                if (x < 50) { freq_step_key(-1); return; }
+                if (x >= 130 && x <= 174) { freq_step_key(+1); return; }
+            }
+            if (y >= 90 && y <= 124) { freq_cycle_scale_mode(); return; }
+            freq_step_key(+1);
             return;
         }
         /* list screens: tap top/bottom half to page */
