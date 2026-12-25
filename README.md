@@ -6,6 +6,19 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 
 ---
 
+## Screens
+
+<table>
+<tr><td align="center"><img src="docs/screens/00_home_blue.png" width="280" alt="Home: Blue Team"><br><sub>Home: Blue Team</sub></td><td align="center"><img src="docs/screens/01_home_audio.png" width="280" alt="Home: DJ // Audio"><br><sub>Home: DJ // Audio</sub></td><td align="center"><img src="docs/screens/02_home_lora.png" width="280" alt="Home: LoRa Mesh"><br><sub>Home: LoRa Mesh</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/10_surveillance.png" width="280" alt="Surveillance: BLE trackers"><br><sub>Surveillance: BLE trackers</sub></td><td align="center"><img src="docs/screens/11_drone_rf.png" width="280" alt="Drone // RF: Remote ID"><br><sub>Drone // RF: Remote ID</sub></td><td align="center"><img src="docs/screens/20_wifi_recon.png" width="280" alt="Wi-Fi Recon: security grades"><br><sub>Wi-Fi Recon: security grades</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/30_track_id.png" width="280" alt="Track ID + WAV clip log"><br><sub>Track ID + WAV clip log</sub></td><td align="center"><img src="docs/screens/32_camelot.png" width="280" alt="Camelot keys + piano scales"><br><sub>Camelot keys + piano scales</sub></td><td align="center"><img src="docs/screens/33_soundcheck.png" width="280" alt="Soundcheck RTA + booth SPL"><br><sub>Soundcheck RTA + booth SPL</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/40_mesh_chat.png" width="280" alt="Mesh Chat: Meshtastic + MeshCore"><br><sub>Mesh Chat: Meshtastic + MeshCore</sub></td><td align="center"><img src="docs/screens/41_nodes.png" width="280" alt="LoRa nodes"><br><sub>LoRa nodes</sub></td><td align="center"><img src="docs/screens/50_system.png" width="280" alt="System settings"><br><sub>System settings</sub></td></tr>
+</table>
+
+<sub>320×240 deck UI (T-Deck, CYD, NM-CYD-C5), rendered from the firmware's own drawing code with demo data. Regenerate with `python3 tools/screenshots/render.py`.</sub>
+
+---
+
 ## Four Core Pillars
 
 1. **Blue Team — Anti-Surveillance & Defense (`Cyan`)**
