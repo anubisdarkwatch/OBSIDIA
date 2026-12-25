@@ -1164,7 +1164,7 @@ static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, 
         *title = "WEB DECK AP";
         if (rf_scales_ap_pending()) snprintf(sub, sn, "SWITCHING RADIO...");
         else if (ap) snprintf(sub, sn, "%s  //  PASS %s  //  192.168.4.1", rf_scales_ap_ssid(), rf_scales_ap_password());
-        else snprintf(sub, sn, "OFF  //  SENTINEL + BEAT MESH");
+        else snprintf(sub, sn, "OFF  //  SENTINEL SCANNING");
         snprintf(val, vn, "%s", ap ? "ON" : "OFF");
         *col = ap ? OB_EMERALD : OB_CRIMSON;
         break;

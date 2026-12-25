@@ -510,7 +510,7 @@ static void draw_menu_maat(const render_ctx_t *c)
     snprintf(b0, sizeof(b0), "BLE:%u  TAGS:%u", c->rf->ble_total, c->rf->ble_trackers);
     snprintf(b1, sizeof(b1), "CSI:%s %02u%%", c->rf->csi_armed ? "ARM" : "OFF", c->rf->csi_motion);
     snprintf(b2, sizeof(b2), "SIM: %s", rf_scales_sim_name(c->rf->sim_mode));
-    snprintf(b3, sizeof(b3), "%s", c->rf->ap_running ? "AP: 192.168.4.1" : "SENTINEL+MESH");
+    snprintf(b3, sizeof(b3), "%s", c->rf->ap_running ? "AP: 192.168.4.1" : "SENTINEL SCAN");
 
     draw_tile(10,  30, 146, 86, COL_CYAN, "1. ANUBIS EYE RADAR",
               "BLE trackers, Flipper", "and Drone Remote ID", b0, c->rf->ble_trackers > 0);
@@ -898,7 +898,7 @@ static void draw_system(const render_ctx_t *c)
         gfx_printf(16, top_y + 26, COL_GREEN, 1, "WI-FI : %s / %s",
                    rf_scales_ap_ssid(), rf_scales_ap_password());
     } else {
-        gfx_printf(16, top_y + 26, COL_BONE, 1, "RADIO : SENTINEL + BEAT MESH");
+        gfx_printf(16, top_y + 26, COL_BONE, 1, "RADIO : SENTINEL SCAN");
     }
     gfx_printf(16, top_y + 42, COL_GOLD_BRIGHT, 1, "AURA  : %s", scales_aura_name(g_cfg.aura_mode));
     gfx_printf(16, top_y + 58, COL_CRIMSON_GLOW,1, "DEMO  : %s", rf_scales_sim_name(c->rf->sim_mode));
@@ -927,7 +927,7 @@ static void draw_system(const render_ctx_t *c)
     if (c->rf->ap_running) {
         gfx_printf(10, top_y + 8 + sp, COL_GREEN, 1, "WIFI : %s", rf_scales_ap_password());
     } else {
-        gfx_printf(10, top_y + 8 + sp, COL_BONE, 1, "WEB  : SENTINEL+MESH");
+        gfx_printf(10, top_y + 8 + sp, COL_BONE, 1, "WEB  : SENTINEL SCAN");
     }
     gfx_printf(10, top_y + 8 + sp * 2, COL_GOLD_BRIGHT, 1, "AURA : %s", scales_aura_name(g_cfg.aura_mode));
     gfx_printf(10, top_y + 8 + sp * 3, COL_CRIMSON_GLOW,1, "SIM  : %s", rf_scales_sim_name(c->rf->sim_mode));
@@ -1149,7 +1149,7 @@ void scales_ui_handle_input(const input_event_t *ev)
     if (ev->type == IN_HOLD) {
         bool next_ap = !g_cfg.ap_enabled;
         rf_scales_set_ap(next_ap);
-        scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL+MESH", 1400);
+        scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL SCAN", 1400);
         return;
     }
     if (ev->type == IN_KEY) {
@@ -1295,7 +1295,7 @@ void scales_ui_handle_input(const input_event_t *ev)
             } else if (ev->x >= 190 && ev->y >= 142 && ev->y < 172) {
                 bool next_ap = !g_cfg.ap_enabled;
                 rf_scales_set_ap(next_ap);
-                scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL+MESH", 1200);
+                scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL SCAN", 1200);
             } else if (ev->x >= 190 && ev->y >= 172) {
                 s_popup = POPUP_HELP;
             }
@@ -1319,7 +1319,7 @@ void scales_ui_handle_input(const input_event_t *ev)
                 if (idx == 0) {
                     bool next_ap = !g_cfg.ap_enabled;
                     rf_scales_set_ap(next_ap);
-                    scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL+MESH", 1200);
+                    scales_ui_toast(next_ap ? "WEB AP: OBSIDIA" : "SENTINEL SCAN", 1200);
                 } else if (idx == 1) {
                     g_cfg.aura_mode = (uint8_t)((g_cfg.aura_mode + 1) % AURA_COUNT);
                     scales_cfg_save(&g_cfg);
