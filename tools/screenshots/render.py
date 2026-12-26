@@ -24,7 +24,7 @@ def host_gfx():
     """gfx_engine.c without the SPI/LCD driver, rendering into a full-frame buffer."""
     src = (MAIN / "gfx_engine.c").read_text()
     head = src[:src.index("static void lcd_cmd")]
-    skip = ("driver/", "esp_heap", "freertos/task", "spi_device_handle_t",
+    skip = ("driver/", "esp_heap", "\"nvs.h\"", "freertos/task", "spi_device_handle_t",
             "spi_transaction_t", "s_px_inflight", "s_dma_buf", "s_spi_mtx")
     head = "\n".join(l for l in head.splitlines() if not any(k in l for k in skip))
     tail = src[src.index("uint16_t gfx_blend"):]
@@ -33,6 +33,8 @@ static uint16_t s_full[SCREEN_W * SCREEN_H];
 uint16_t *gfx_host_fb(void) { return s_full; }
 void gfx_set_backlight(uint8_t p) { (void)p; }
 void gfx_apply_config(void) {}
+uint8_t gfx_color_fix(void) { return 0; }
+void gfx_cycle_color_fix(void) {}
 esp_err_t gfx_init(void) { s_band_fb = malloc(SCREEN_W * BAND_H * 2); return 0; }
 bool gfx_band_visible(int y, int h) { return (y + h > s_band_y0) && (y < s_band_y1); }
 void gfx_render_frame(gfx_draw_fn_t draw_cb, void *ctx)

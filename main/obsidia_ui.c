@@ -1396,7 +1396,7 @@ static void draw_lora_nodes(const rf_state_t *rf, const lora_state_t *lr)
 /* =========================================================================
  * SYSTEM MENU — brand header + selectable settings rows
  * ========================================================================= */
-typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
+typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
 #define SYS_ROW_Y0   112
 #define SYS_ROW_H    30
 #define SYS_ROWS_VIS 4
@@ -1434,6 +1434,14 @@ static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, 
         snprintf(val, vn, "%s", g_cfg.rotation_flip ? "180" : "0");
         *col = OB_CYAN;
         break;
+    case SYS_COLOR: {
+        static const char *names[] = { "NORMAL", "SWAP R/B", "INVERT", "INV+SWAP" };
+        *title = "SCREEN COLORS";
+        snprintf(sub, sn, "FIX WRONG OR NEGATIVE COLORS");
+        snprintf(val, vn, "%s", names[gfx_color_fix() & 3]);
+        *col = OB_GOLD;
+        break;
+    }
     case SYS_CSI:
         *title = "CSI SENSITIVITY";
         snprintf(sub, sn, "TRIPWIRE MOTION THRESHOLD");
@@ -1534,6 +1542,9 @@ static void sys_activate(sys_row_t r, int dir, uint32_t now_ms)
         g_cfg.rotation_flip ^= 1;
         gfx_apply_config();
         scales_cfg_save(&g_cfg);
+        break;
+    case SYS_COLOR:
+        gfx_cycle_color_fix();
         break;
     case SYS_CSI: {
         int v = (int)g_cfg.csi_sensitivity + (dir < 0 ? -1 : 1);

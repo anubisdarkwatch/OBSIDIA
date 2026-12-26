@@ -1,4 +1,5 @@
 #include "gfx_engine.h"
+#include "nvs.h"
 #include "obsidia_fonts.h"
 #include "scales_cfg.h"
 
@@ -106,13 +107,44 @@ void gfx_set_backlight(uint8_t percent)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+/* Screen colour fix, kept in its own NVS key so the settings blob keeps its size:
+ * bit0 swaps red/blue (MADCTL BGR), bit1 inverts colours. For panels that come in
+ * more than one variant under the same board name (2.8" CYD). */
+static uint8_t s_color_fix = 0;
+
+static void color_fix_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v = 0;
+    if (nvs_get_u8(h, "lcd_fix", &v) == ESP_OK) s_color_fix = v & 3;
+    nvs_close(h);
+}
+
+uint8_t gfx_color_fix(void) { return s_color_fix; }
+
+void gfx_cycle_color_fix(void)
+{
+    s_color_fix = (uint8_t)((s_color_fix + 1) & 3);
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "lcd_fix", s_color_fix);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    gfx_apply_config();
+}
+
 void gfx_apply_config(void)
 {
     if (!s_spi) return;
+    uint8_t mad = g_cfg.rotation_flip ? LCD_MADCTL_180 : LCD_MADCTL_0;
+    if (s_color_fix & 1) mad ^= 0x08;
+    bool inv = LCD_INVERT ^ ((s_color_fix >> 1) & 1);
     xSemaphoreTake(s_spi_mtx, portMAX_DELAY);
     lcd_cmd(0x36);
-    lcd_byte(g_cfg.rotation_flip ? LCD_MADCTL_180 : LCD_MADCTL_0);
-    lcd_cmd(LCD_INVERT ? 0x21 : 0x20);
+    lcd_byte(mad);
+    lcd_cmd(inv ? 0x21 : 0x20);
     xSemaphoreGive(s_spi_mtx);
     gfx_set_backlight(g_cfg.brightness);
 }
@@ -278,7 +310,10 @@ esp_err_t gfx_init(void)
     } else {
     const uint8_t pwb[] = {0x00, 0xC1, 0x30};
     lcd_cmd(0xCF); lcd_data(pwb, 3);
-    lcd_cmd(0xC0); lcd_byte(0x23);
+    /* PWCTR1 VRH = 4.65 V. 0x24 rather than the usual 0x23 (4.60 V): if the panel is
+     * really an ST7789 that the ID probe could not read, 0xC0 is LCMCTRL there, and
+     * 0x24 sets only XBGR|XMH, where 0x23 sets XMV and XGS, which scramble the picture. */
+    lcd_cmd(0xC0); lcd_byte(0x24);
     lcd_cmd(0xC1); lcd_byte(0x10);
     const uint8_t vcm[] = {0x3E, 0x28};
     lcd_cmd(0xC5); lcd_data(vcm, 2);
@@ -296,6 +331,7 @@ esp_err_t gfx_init(void)
     vTaskDelay(pdMS_TO_TICKS(20));
     xSemaphoreGive(s_spi_mtx);
 
+    color_fix_load();
     gfx_apply_config();
     ESP_LOGI(TAG, "%s display %dx%d ready (%d bands x %dpx, %uB RAM)",
              BOARD_NAME, SCREEN_W, SCREEN_H, NUM_BANDS, BAND_H, (unsigned)band_bytes);
