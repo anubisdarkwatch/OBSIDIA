@@ -2164,7 +2164,10 @@ void obsidia_ui_render(const rf_state_t *rf, const freq_state_t *fq,
                        const lora_state_t *lr, uint32_t now_ms)
 {
     uint32_t ss_ms = (uint32_t)SS_MINUTES[s_ss_idx] * 60000U;
-    if (!s_ss_on && ss_ms && now_ms - s_last_input_ms >= ss_ms) {
+    /* Signed: handle_input stamps its own clock, which can be a few ms ahead of the
+     * now_ms the main loop passes in here. Unsigned, that wrapped to ~49 days and
+     * started the screensaver on the very next frame after every touch. */
+    if (!s_ss_on && ss_ms && (int32_t)(now_ms - s_last_input_ms) >= (int32_t)ss_ms) {
         s_ss_on = true;
         uint8_t dim = (uint8_t)(g_cfg.brightness / 2);
         gfx_set_backlight(dim < 15 ? 15 : dim);
