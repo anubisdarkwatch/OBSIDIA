@@ -8,8 +8,11 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_timer.h"
+#include "nvs.h"
+#include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -1396,10 +1399,21 @@ static void draw_lora_nodes(const rf_state_t *rf, const lora_state_t *lr)
 /* =========================================================================
  * SYSTEM MENU — brand header + selectable settings rows
  * ========================================================================= */
-typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
+/* screensaver timeout choices (used by the SYSTEM row and the idle check below) */
+static const uint8_t  SS_MINUTES[] = { 0, 1, 2, 5, 10 };
+#define SS_COUNT ((int)(sizeof(SS_MINUTES) / sizeof(SS_MINUTES[0])))
+static uint8_t  s_ss_idx = 3;            /* default 5 min */
+static void ss_cycle(int dir);
+
+typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH, SYS_SAVER, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
 #define SYS_ROW_Y0   112
 #define SYS_ROW_H    30
 #define SYS_ROWS_VIS 4
+#define SYS_ARROW_X    (SCREEN_W - 50)
+#define SYS_ARROW_W    34
+#define SYS_ARROW_H    30
+#define SYS_ARROW_UP_Y 38
+#define SYS_ARROW_DN_Y 72
 
 static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, char *sub, size_t sn,
                          char *val, size_t vn, uint16_t *col)
@@ -1433,6 +1447,29 @@ static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, 
         snprintf(sub, sn, "FLIPS SCREEN + TOUCH");
         snprintf(val, vn, "%s", g_cfg.rotation_flip ? "180" : "0");
         *col = OB_CYAN;
+        break;
+    case SYS_COLOR: {
+        static const char *names[] = { "NORMAL", "SWAP R/B", "INVERT", "INV+SWAP" };
+        *title = "SCREEN COLORS";
+        snprintf(sub, sn, "FIX WRONG OR NEGATIVE COLORS");
+        snprintf(val, vn, "%s", names[gfx_color_fix() & 3]);
+        *col = OB_GOLD;
+        break;
+    }
+    case SYS_TOUCH:
+        *title = "TOUCH CALIBRATE";
+        if (input_hal_has_resistive_touch())
+            snprintf(sub, sn, "%s", input_hal_touch_calibrated() ? "TAP 4 CROSSES TO REDO" : "NOT CALIBRATED YET");
+        else snprintf(sub, sn, "NOT NEEDED ON THIS BOARD");
+        snprintf(val, vn, "%s", input_hal_has_resistive_touch() ? "RUN" : "--");
+        *col = OB_EMERALD;
+        break;
+    case SYS_SAVER:
+        *title = "SCREENSAVER";
+        snprintf(sub, sn, "LOGO + GLYPH RAIN WHEN IDLE");
+        if (SS_MINUTES[s_ss_idx]) snprintf(val, vn, "%u MIN", (unsigned)SS_MINUTES[s_ss_idx]);
+        else snprintf(val, vn, "OFF");
+        *col = OB_VIOLET;
         break;
     case SYS_CSI:
         *title = "CSI SENSITIVITY";
@@ -1469,15 +1506,31 @@ static void draw_system(const rf_state_t *rf, const lora_state_t *lr)
     gfx_rtext(88, 40, "OBSIDIA", OB_TEXT, RFONT_LG);
     char bver[40];
     snprintf(bver, sizeof(bver), "%s // %s", OBSIDIA_VERSION, BOARD_NAME);
-    gfx_rtext(88, 66, bver, OB_GOLD, RFONT_SM);
+    char fitb[48];
+    fit_text(fitb, sizeof(fitb), bver, SYS_ARROW_X - 94, RFONT_SM);
+    gfx_rtext(88, 66, fitb, OB_GOLD, RFONT_SM);
     char up[48];
     uint32_t upt = rf ? rf->uptime_sec : 0;
     snprintf(up, sizeof(up), "UP %luh%02lum // SD:%s // LORA:%s",
              (unsigned long)(upt / 3600), (unsigned long)((upt / 60) % 60),
              (rf && rf->sd_mounted) ? "OK" : "--", (lr && lr->hw_present) ? "OK" : "--");
-    gfx_rtext(88, 84, up, OB_MUTED, RFONT_SM);
+    char fitu[48];
+    fit_text(fitu, sizeof(fitu), up, SYS_ARROW_X - 94, RFONT_SM);
+    gfx_rtext(88, 84, fitu, OB_MUTED, RFONT_SM);
 
     int top = sys_first_visible();
+    /* touch scroll buttons for the settings list */
+    for (int b = 0; b < 2; b++) {
+        bool can = b == 0 ? top > 0 : top + SYS_ROWS_VIS < SYS_COUNT;
+        int by = b == 0 ? SYS_ARROW_UP_Y : SYS_ARROW_DN_Y;
+        uint16_t c = can ? OB_CRIMSON : OB_BDR_DIM;
+        gfx_fill_round_rect_aa(SYS_ARROW_X, by, SYS_ARROW_W, SYS_ARROW_H, 7, OB_SURF2, 255);
+        gfx_round_rect_aa(SYS_ARROW_X, by, SYS_ARROW_W, SYS_ARROW_H, 7, c);
+        int cx = SYS_ARROW_X + SYS_ARROW_W / 2, cy = by + SYS_ARROW_H / 2;
+        int d = b == 0 ? -1 : 1;
+        gfx_thick_line(cx - 7, cy - 3 * d, cx, cy + 4 * d, can ? OB_TEXT : OB_BDR_DIM);
+        gfx_thick_line(cx, cy + 4 * d, cx + 7, cy - 3 * d, can ? OB_TEXT : OB_BDR_DIM);
+    }
     for (int i = 0; i < SYS_ROWS_VIS; i++) {
         sys_row_t r = (sys_row_t)(top + i);
         int y = SYS_ROW_Y0 + i * SYS_ROW_H;
@@ -1534,6 +1587,15 @@ static void sys_activate(sys_row_t r, int dir, uint32_t now_ms)
         g_cfg.rotation_flip ^= 1;
         gfx_apply_config();
         scales_cfg_save(&g_cfg);
+        break;
+    case SYS_COLOR:
+        gfx_cycle_color_fix();
+        break;
+    case SYS_TOUCH:
+        if (input_hal_has_resistive_touch()) obsidia_ui_touch_calibrate(true);
+        break;
+    case SYS_SAVER:
+        ss_cycle(dir);
         break;
     case SYS_CSI: {
         int v = (int)g_cfg.csi_sensitivity + (dir < 0 ? -1 : 1);
@@ -1605,8 +1667,56 @@ static void render_cb(void *arg)
     }
 }
 
+/* ---- screensaver: logo over glyph rain after a stretch with no input ---- */
+static bool     s_ss_on = false;
+static uint32_t s_last_input_ms = 0;
+
+static void ss_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v;
+    if (nvs_get_u8(h, "ssaver", &v) == ESP_OK && v < SS_COUNT) s_ss_idx = v;
+    nvs_close(h);
+}
+
+static void ss_cycle(int dir)
+{
+    s_ss_idx = (uint8_t)((s_ss_idx + (dir < 0 ? SS_COUNT - 1 : 1)) % SS_COUNT);
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "ssaver", s_ss_idx);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void ss_cb(void *arg)
+{
+    uint32_t now_ms = *(const uint32_t *)arg;
+    gfx_clear(OB_BG);
+    draw_hieroglyph_rain(now_ms, OB_GOLD, false);
+    /* centred and still (the glyph rain keeps the screen moving). The head art sits
+     * about 4 px right of centre inside the 240 px splash, so nudge it back. */
+    int x = (SCREEN_W - OBSIDIA_SPLASH_W) / 2 - 4;
+    int y = 2;
+    gfx_blit_scan(x, y, OBSIDIA_SPLASH_W, OBSIDIA_SPLASH_H, obsidia_splash_rgb, OBSIDIA_SPLASH_H, 0);
+    int cx = SCREEN_W / 2;
+    gfx_rtext_center(cx + 1, 173, "OBSIDIA", OB_CRIMSON, RFONT_LG);
+    gfx_rtext_center(cx,     172, "OBSIDIA", OB_TEXT, RFONT_LG);
+    uint8_t pulse = (uint8_t)(128 + 127 * sinf((float)(now_ms % 2400U) / 2400.0f * 6.2831853f));
+    gfx_rtext_center(cx, 204, "TOUCH OR PRESS ANY KEY", gfx_lerp_col(OB_BG, OB_GOLD, pulse), RFONT_SM);
+}
+
+static void ss_wake(void)
+{
+    s_ss_on = false;
+    gfx_set_backlight(g_cfg.brightness);
+}
+
 void obsidia_ui_init(void)
 {
+    ss_load();
     s_lvl = LVL_HOME;
     s_pil = PIL_BLUE;
     s_tool = 0;
@@ -1657,6 +1767,128 @@ static void boot_cb(void *arg)
         ob_fill(SCREEN_W / 2 - 90, 222, pw, 6,
                       gfx_lerp_col(OB_CRIMSON, OB_GOLD, (uint8_t)(pw * 255 / 180)));
     }
+}
+
+/* ---- resistive touch calibration ---- */
+typedef struct { int step; int tx, ty; const char *msg; uint16_t msg_col; int rx, ry, z; bool down; int secs; } tcal_view_t;
+
+static void tcal_cb(void *arg)
+{
+    const tcal_view_t *v = (const tcal_view_t *)arg;
+    gfx_clear(OB_BG);
+    gfx_rtext_center(SCREEN_W / 2, 74, "TOUCH CALIBRATION", OB_CYAN, RFONT_MD);
+    char line[56];
+    if (v->step < 4) snprintf(line, sizeof(line), "TAP THE CENTRE OF THE CROSS  (%d/4)", v->step + 1);
+    else snprintf(line, sizeof(line), "SAVED");
+    gfx_rtext_center(SCREEN_W / 2, 100, line, OB_TEXT, RFONT_SM);
+    gfx_rtext_center(SCREEN_W / 2, 120, "USE A STYLUS OR FINGERNAIL", OB_MUTED, RFONT_SM);
+    if (v->msg) gfx_rtext_center(SCREEN_W / 2, 150, v->msg, v->msg_col, RFONT_SM);
+    if (v->step < 4) {
+        char raw[64];
+        snprintf(raw, sizeof(raw), "%s  X %d  Y %d  P %d  //  %ds", v->down ? "PRESSED" : "WAITING",
+                 v->rx, v->ry, v->z, v->secs);
+        gfx_rtext_center(SCREEN_W / 2, 176, raw, v->down ? OB_EMERALD : OB_MUTED, RFONT_SM);
+    }
+    if (v->step < 4) {
+        gfx_hline(v->tx - 14, v->ty, 29, OB_GOLD);
+        gfx_vline(v->tx, v->ty - 14, 29, OB_GOLD);
+        gfx_circle(v->tx, v->ty, 8, OB_CRIMSON);
+        gfx_circle(v->tx, v->ty, 9, OB_CRIMSON);
+    }
+}
+
+static void tcal_wait_release(void)
+{
+    uint16_t rx, ry;
+    int quiet = 0;
+    while (quiet < 12) {                  /* ~120 ms with no press */
+        quiet = input_hal_touch_raw(&rx, &ry) ? 0 : quiet + 1;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+/* Waits up to timeout_ms for a steady press; returns its averaged raw position.
+ * Redraws the cross with live raw readings so a dead or odd panel is easy to spot. */
+static bool tcal_wait_press(tcal_view_t *v, uint16_t *ox, uint16_t *oy, uint32_t timeout_ms)
+{
+    uint32_t t0 = (uint32_t)(esp_timer_get_time() / 1000), last_draw = 0;
+    uint32_t sx = 0, sy = 0;
+    int n = 0, miss = 0;
+    for (;;) {
+        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+        if (now - t0 >= timeout_ms) return false;
+        uint16_t rx, ry;
+        bool down = input_hal_touch_raw(&rx, &ry);
+        if (down) {
+            miss = 0;
+            if (n >= 3 && (abs((int)rx - (int)(sx / n)) > 300 || abs((int)ry - (int)(sy / n)) > 300)) {
+                sx = sy = 0; n = 0;       /* stylus slid: start over */
+            }
+            sx += rx; sy += ry; n++;
+            v->rx = rx; v->ry = ry;
+            if (n >= 6) { *ox = (uint16_t)(sx / n); *oy = (uint16_t)(sy / n); return true; }
+        } else if (++miss >= 4) {         /* a few dropped reads are normal on resistive panels */
+            sx = sy = 0; n = 0;
+        }
+        v->down = down;
+        v->z = input_hal_touch_last_z();
+        if (now - last_draw >= 120) {
+            v->secs = (int)((timeout_ms - (now - t0)) / 1000);
+            gfx_render_frame(tcal_cb, v);
+            last_draw = now;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+bool obsidia_ui_touch_calibrate(bool force)
+{
+    if (!input_hal_has_resistive_touch()) return false;
+    if (!force && input_hal_touch_calibrated()) {
+        bool boot_held = (PIN_BTN_A >= 0) && gpio_get_level(PIN_BTN_A) == 0;
+        if (!boot_held) return false;
+    }
+    const int m = TOUCH_CAL_MARGIN;
+    const int tx[4] = { m, SCREEN_W - 1 - m, SCREEN_W - 1 - m, m };
+    const int ty[4] = { m, m, SCREEN_H - 1 - m, SCREEN_H - 1 - m };
+    const char *msg = NULL;
+    uint16_t col = OB_AMBER;
+
+    for (int attempt = 0; attempt < 3; attempt++) {
+        uint16_t rx[4], ry[4];
+        int got = 0;
+        tcal_wait_release();
+        for (; got < 4; got++) {
+            tcal_view_t v = { got, tx[got], ty[got], msg, col, 0, 0, 0, false, 0 };
+            /* 30 s for the first cross (so a board left alone still boots), 20 s after */
+            if (!tcal_wait_press(&v, &rx[got], &ry[got], got == 0 ? 30000 : 20000)) break;
+            tcal_wait_release();
+        }
+        if (got < 4) return false;                    /* timed out: keep what we had */
+
+        /* Screen x follows whichever raw axis changes most between the left and right crosses */
+        int dxr = abs(((int)rx[1] + rx[2]) - ((int)rx[0] + rx[3]));
+        int dyr = abs(((int)ry[1] + ry[2]) - ((int)ry[0] + ry[3]));
+        bool swap = dyr > dxr;
+        const uint16_t *ax = swap ? ry : rx, *ay = swap ? rx : ry;
+        int xa = (ax[0] + ax[3]) / 2, xb = (ax[1] + ax[2]) / 2;   /* left, right */
+        int ya = (ay[0] + ay[1]) / 2, yb = (ay[2] + ay[3]) / 2;   /* top, bottom */
+        if (g_cfg.rotation_flip) {        /* crosses were drawn rotated: store unrotated */
+            int t = xa; xa = xb; xb = t;
+            t = ya; ya = yb; yb = t;
+        }
+        if (abs(xb - xa) < 600 || abs(yb - ya) < 600) {
+            msg = "THAT DID NOT LINE UP, LET'S TRY AGAIN";
+            col = OB_AMBER;
+            continue;
+        }
+        input_hal_touch_set_cal((int16_t)xa, (int16_t)xb, (int16_t)ya, (int16_t)yb, swap);
+        tcal_view_t v = { 4, 0, 0, "TOUCH IS READY", OB_EMERALD, 0, 0, 0, false, 0 };
+        gfx_render_frame(tcal_cb, &v);
+        vTaskDelay(pdMS_TO_TICKS(700));
+        return true;
+    }
+    return false;
 }
 
 void obsidia_ui_play_boot(void)
@@ -1802,6 +2034,8 @@ void obsidia_ui_handle_input(const input_event_t *ev)
 {
     if (!ev) return;
     uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+    s_last_input_ms = now_ms;
+    if (s_ss_on) { ss_wake(); return; }   /* the waking tap or press does nothing else */
 
     if (ev->type == IN_KEY && in_chat()) {
         char k = ev->key;
@@ -1859,6 +2093,18 @@ void obsidia_ui_handle_input(const input_event_t *ev)
             return;  /* tapping the message list does nothing (no accidental mode cycling) */
         }
         if (s_pil == PIL_SYSTEM) {
+            if (x >= SYS_ARROW_X - 6 && y >= SYS_ARROW_UP_Y - 4 && y < SYS_ROW_Y0) {
+                int top = sys_first_visible();
+                if (y < SYS_ARROW_DN_Y - 2) {             /* up: select the row above the view */
+                    int sel = (s_sys_sel < top ? s_sys_sel : top) - 1;
+                    s_sys_sel = sel < 0 ? 0 : sel;
+                } else {                                   /* down: the row below the view */
+                    int bottom = top + SYS_ROWS_VIS - 1;
+                    int sel = (s_sys_sel > bottom ? s_sys_sel : bottom) + 1;
+                    s_sys_sel = sel >= SYS_COUNT ? SYS_COUNT - 1 : sel;
+                }
+                return;
+            }
             if (y >= SYS_ROW_Y0 && y < SYS_ROW_Y0 + SYS_ROWS_VIS * SYS_ROW_H) {
                 int row = sys_first_visible() + (y - SYS_ROW_Y0) / SYS_ROW_H;
                 if (row >= 0 && row < SYS_COUNT) {
@@ -1916,6 +2162,20 @@ void obsidia_ui_handle_input(const input_event_t *ev)
 void obsidia_ui_render(const rf_state_t *rf, const freq_state_t *fq,
                        const lora_state_t *lr, uint32_t now_ms)
 {
+    uint32_t ss_ms = (uint32_t)SS_MINUTES[s_ss_idx] * 60000U;
+    /* Signed: handle_input stamps its own clock, which can be a few ms ahead of the
+     * now_ms the main loop passes in here. Unsigned, that wrapped to ~49 days and
+     * started the screensaver on the very next frame after every touch. */
+    if (!s_ss_on && ss_ms && (int32_t)(now_ms - s_last_input_ms) >= (int32_t)ss_ms) {
+        s_ss_on = true;
+        uint8_t dim = (uint8_t)(g_cfg.brightness / 2);
+        gfx_set_backlight(dim < 15 ? 15 : dim);
+    }
+    if (s_ss_on) {
+        find_sample(rf);
+        gfx_render_frame(ss_cb, &now_ms);
+        return;
+    }
     render_ctx_t ctx = { rf, fq, lr, now_ms };
     find_sample(rf);
     gfx_render_frame(render_cb, &ctx);

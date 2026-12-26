@@ -1,4 +1,5 @@
 #include "input_hal.h"
+#include "nvs.h"
 #include "boards/board_hal.h"
 #include "gfx_engine.h"
 #include "imu_hal.h"
@@ -31,6 +32,39 @@ static i2c_master_dev_handle_t s_kb_dev = NULL;
 
 static const char *TAG = "INPUT";
 
+/* ---- touch calibration (resistive panels), saved in NVS key "tcal" ---- */
+typedef struct { int16_t xa, xb, ya, yb; uint8_t swap, magic; } touch_cal_t;
+#define TCAL_MAGIC 0xA7
+static touch_cal_t s_tcal = { 0 };
+
+static void tcal_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READONLY, &h) != ESP_OK) return;
+    touch_cal_t c;
+    size_t len = sizeof(c);
+    if (nvs_get_blob(h, "tcal", &c, &len) == ESP_OK && len == sizeof(c) && c.magic == TCAL_MAGIC &&
+        c.xa != c.xb && c.ya != c.yb) {
+        s_tcal = c;
+    }
+    nvs_close(h);
+}
+
+bool input_hal_touch_calibrated(void) { return s_tcal.magic == TCAL_MAGIC; }
+
+void input_hal_touch_set_cal(int16_t xa, int16_t xb, int16_t ya, int16_t yb, bool swap)
+{
+    touch_cal_t c = { xa, xb, ya, yb, (uint8_t)(swap ? 1 : 0), TCAL_MAGIC };
+    s_tcal = c;
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_blob(h, "tcal", &c, sizeof(c));
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "touch cal saved: x %d..%d y %d..%d swap %d", xa, xb, ya, yb, (int)swap);
+}
+
 #if BOARD_TOUCH_TYPE == TOUCH_XPT2046 && !TOUCH_SHARES_LCD_SPI
 /* Bit-banged XPT2046 for classic CYD (separate pins CLK=25, CS=33, MOSI=32, MISO=39) */
 static uint16_t xpt_xfer(uint8_t cmd)
@@ -44,7 +78,9 @@ static uint16_t xpt_xfer(uint8_t cmd)
         esp_rom_delay_us(1);
         gpio_set_level(PIN_TOUCH_CLK, 0);
     }
-    for (int i = 11; i >= 0; i--) {
+    /* 16 clocks: one busy (null) bit, 12 data bits MSB first, 3 trailing zeros.
+     * Reading only 12 clocks here used to drop the LSB and halve every value. */
+    for (int i = 15; i >= 0; i--) {
         gpio_set_level(PIN_TOUCH_CLK, 1);
         esp_rom_delay_us(1);
         if (gpio_get_level(PIN_TOUCH_MISO)) val |= (1U << i);
@@ -52,7 +88,7 @@ static uint16_t xpt_xfer(uint8_t cmd)
         esp_rom_delay_us(1);
     }
     gpio_set_level(PIN_TOUCH_CS, 1);
-    return val;
+    return (uint16_t)((val >> 3) & 0x0FFF);
 }
 #elif BOARD_TOUCH_TYPE == TOUCH_XPT2046 && TOUCH_SHARES_LCD_SPI
 static uint16_t xpt_xfer(uint8_t cmd)
@@ -81,8 +117,39 @@ static void cfg_input_pin(int pin)
     gpio_config(&io);
 }
 
+bool input_hal_has_resistive_touch(void) { return BOARD_TOUCH_TYPE == TOUCH_XPT2046; }
+
+static uint16_t s_last_z = 0;
+uint16_t input_hal_touch_last_z(void) { return s_last_z; }
+
+bool input_hal_touch_raw(uint16_t *rx, uint16_t *ry)
+{
+#if BOARD_TOUCH_TYPE == TOUCH_XPT2046
+    bool irq = (PIN_TOUCH_IRQ < 0) || (gpio_get_level(PIN_TOUCH_IRQ) == 0);
+    s_last_z = xpt_xfer(0xB0);                   /* Z1: rises with pressure */
+    if (!irq && s_last_z < 300) return false;    /* IRQ low, or clear pressure, counts */
+    if (s_last_z < 40) return false;
+    uint32_t sx = 0, sy = 0;
+    int n = 0;
+    for (int i = 0; i < 6; i++) {
+        uint16_t x = xpt_xfer(0xD0), y = xpt_xfer(0x90);
+        if (i == 0) continue;                    /* first pair settles the ADC */
+        if (x < 40 || x > 4060 || y < 40 || y > 4060) continue;
+        sx += x; sy += y; n++;
+    }
+    if (n < 2) return false;
+    *rx = (uint16_t)(sx / n);
+    *ry = (uint16_t)(sy / n);
+    return true;
+#else
+    (void)rx; (void)ry;
+    return false;
+#endif
+}
+
 esp_err_t input_hal_init(void)
 {
+    tcal_load();
     cfg_input_pin(PIN_BTN_A);
     cfg_input_pin(PIN_BTN_B);
 
@@ -336,14 +403,19 @@ input_event_t input_hal_poll(uint32_t now_ms)
     static uint32_t t_cool = 0;
     if (now_ms > t_cool) {
         bool irq = (PIN_TOUCH_IRQ < 0) || (gpio_get_level(PIN_TOUCH_IRQ) == 0);
-        if (irq) {
-            uint16_t z = xpt_xfer(0xB0);
-            if (z > 220) {
-                uint16_t rx = xpt_xfer(0xD0);
-                uint16_t ry = xpt_xfer(0x90);
-                if (rx > 150 && rx < 3950 && ry > 150 && ry < 3950) {
-                    int16_t sx = (int16_t)(((int32_t)(rx - 220) * SCREEN_W) / 3600);
-                    int16_t sy = (int16_t)(((int32_t)(ry - 240) * SCREEN_H) / 3550);
+        uint16_t rx, ry;
+        if (irq && input_hal_touch_raw(&rx, &ry)) {
+            {
+                {
+                    int16_t sx, sy;
+                    if (s_tcal.magic == TCAL_MAGIC) {
+                        int32_t ax = s_tcal.swap ? ry : rx, ay = s_tcal.swap ? rx : ry;
+                        sx = (int16_t)(TOUCH_CAL_MARGIN + (ax - s_tcal.xa) * (SCREEN_W - 1 - 2 * TOUCH_CAL_MARGIN) / (s_tcal.xb - s_tcal.xa));
+                        sy = (int16_t)(TOUCH_CAL_MARGIN + (ay - s_tcal.ya) * (SCREEN_H - 1 - 2 * TOUCH_CAL_MARGIN) / (s_tcal.yb - s_tcal.ya));
+                    } else {
+                        sx = (int16_t)(((int32_t)(rx - 220) * SCREEN_W) / 3600);
+                        sy = (int16_t)(((int32_t)(ry - 240) * SCREEN_H) / 3550);
+                    }
                     if (g_cfg.rotation_flip) {   /* keep touch aligned with FLIP 180 */
                         sx = (int16_t)(SCREEN_W - 1 - sx);
                         sy = (int16_t)(SCREEN_H - 1 - sy);

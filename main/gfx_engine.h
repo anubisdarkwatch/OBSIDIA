@@ -47,6 +47,9 @@ typedef void (*gfx_draw_fn_t)(void *ctx);
 SemaphoreHandle_t gfx_spi_mutex(void);
 esp_err_t gfx_init(void);
 void gfx_apply_config(void);
+/* Screen colour fix (0 normal, 1 swap R/B, 2 invert, 3 both), saved in NVS */
+uint8_t gfx_color_fix(void);
+void gfx_cycle_color_fix(void);
 void gfx_set_backlight(uint8_t percent);
 
 /* Execute a full frame render across all DMA bands (zero flicker, constant ~25KB RAM!) */

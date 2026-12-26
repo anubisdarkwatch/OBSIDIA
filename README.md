@@ -16,6 +16,7 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 <tr><td align="center"><img src="docs/screens/13_wifi_ids.png" width="280" alt="Wi-Fi IDS: fake AP + evil twin"><br><sub>Wi-Fi IDS: fake AP + evil twin</sub></td><td align="center"><img src="docs/screens/20_wifi_recon.png" width="280" alt="Wi-Fi Recon: security grades"><br><sub>Wi-Fi Recon: security grades</sub></td><td></td></tr>
 <tr><td align="center"><img src="docs/screens/30_track_id.png" width="280" alt="Track ID + WAV clip log"><br><sub>Track ID + WAV clip log</sub></td><td align="center"><img src="docs/screens/32_camelot.png" width="280" alt="Camelot keys + piano scales"><br><sub>Camelot keys + piano scales</sub></td><td align="center"><img src="docs/screens/33_soundcheck.png" width="280" alt="Soundcheck RTA + booth SPL"><br><sub>Soundcheck RTA + booth SPL</sub></td></tr>
 <tr><td align="center"><img src="docs/screens/40_mesh_chat.png" width="280" alt="Mesh Chat: Meshtastic + MeshCore"><br><sub>Mesh Chat: Meshtastic + MeshCore</sub></td><td align="center"><img src="docs/screens/41_nodes.png" width="280" alt="LoRa nodes"><br><sub>LoRa nodes</sub></td><td align="center"><img src="docs/screens/50_system.png" width="280" alt="System settings"><br><sub>System settings</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/60_screensaver.png" width="280" alt="Screensaver"><br><sub>Screensaver: logo over glyph rain</sub></td><td></td><td></td></tr>
 </table>
 
 <sub>320×240 deck UI (T-Deck, CYD, NM-CYD-C5), rendered from the firmware's own drawing code with demo data. Regenerate with `python3 tools/screenshots/render.py`.</sub>
@@ -55,7 +56,7 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 | **Amazon Echo Show 5 2nd Gen** (`echo-show-5/`) | MT8163 (Android) | 960×480 Widescreen + Far-Field Mic + BLE + Wi-Fi + T-Deck Bridge | **Android Kiosk Launcher** |
 | **LilyGo T-Dongle-C5** (`tdongle-c5`) | ESP32-C5 | 160×80 ST7735S + 5 GHz + 802.15.4 + SD | Supported |
 | **M5Stack StickS3** (`sticks3`) | ESP32-S3 | 240×135 ST7789 + M5PM1 + BMI270 Gyro + ES8311 Mic | Supported |
-| **CYD 3.2" Cap** (`cyd-32`) & **2.8" CYD** (`cyd`) | ESP32 | 320×240 ST7789 / ILI9341 + Touch | Supported |
+| **CYD 3.2" Cap** (`cyd-32`) & **2.8" CYD** (`cyd`, ILI9341 or two-USB ST7789 screen; on the two-USB board set SYSTEM > SCREEN COLORS to SWAP R/B; touch is calibrated on first boot, redo it from SYSTEM > TOUCH CALIBRATE) | ESP32 | 320×240 ST7789 / ILI9341 + Touch | Supported |
 | **RockBase NM-CYD-C5 + NM-RF-HAT** (`nm-cyd-c5`) | ESP32-C5 | 320×240 ST7789 + 5 GHz + 802.15.4 + RF-HAT | Supported |
 | **LilyGo T-Display P4** (`tdisplay-p4`) | ESP32-P4 + C6 | 4.1" AMOLED 568×1232 + SX1262 + ES8311 + GPS + IMU | Planned |
 

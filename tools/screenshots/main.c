@@ -89,6 +89,11 @@ int main(void){
   go(2,3); save("33_soundcheck");
   go(3,0); save("40_mesh_chat");
   go(3,1); save("41_nodes");
-  go(4,0); save("50_system");
+  go(4,0);
+  /* regression: input stamped a few ms after the frame time must not start the
+   * screensaver (if it does, 50_system.png shows the screensaver) */
+  { input_event_t e={IN_NONE,0,0,0}; g_now_us=(int64_t)(now_ms+20)*1000; obsidia_ui_handle_input(&e); }
+  save("50_system");
+  now_ms += 6*60*1000; save("60_screensaver");   /* 6 min idle: default timeout is 5 */
   return 0;
 }

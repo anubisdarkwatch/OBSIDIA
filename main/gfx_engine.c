@@ -1,4 +1,5 @@
 #include "gfx_engine.h"
+#include "nvs.h"
 #include "obsidia_fonts.h"
 #include "scales_cfg.h"
 
@@ -106,16 +107,88 @@ void gfx_set_backlight(uint8_t percent)
     ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }
 
+/* Screen colour fix, kept in its own NVS key so the settings blob keeps its size:
+ * bit0 swaps red/blue (MADCTL BGR), bit1 inverts colours. For panels that come in
+ * more than one variant under the same board name (2.8" CYD). */
+static uint8_t s_color_fix = 0;
+
+static void color_fix_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v = 0;
+    if (nvs_get_u8(h, "lcd_fix", &v) == ESP_OK) s_color_fix = v & 3;
+    nvs_close(h);
+}
+
+uint8_t gfx_color_fix(void) { return s_color_fix; }
+
+void gfx_cycle_color_fix(void)
+{
+    s_color_fix = (uint8_t)((s_color_fix + 1) & 3);
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "lcd_fix", s_color_fix);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    gfx_apply_config();
+}
+
 void gfx_apply_config(void)
 {
     if (!s_spi) return;
+    uint8_t mad = g_cfg.rotation_flip ? LCD_MADCTL_180 : LCD_MADCTL_0;
+    if (s_color_fix & 1) mad ^= 0x08;
+    bool inv = LCD_INVERT ^ ((s_color_fix >> 1) & 1);
     xSemaphoreTake(s_spi_mtx, portMAX_DELAY);
     lcd_cmd(0x36);
-    lcd_byte(g_cfg.rotation_flip ? LCD_MADCTL_180 : LCD_MADCTL_0);
-    lcd_cmd(LCD_INVERT ? 0x21 : 0x20);
+    lcd_byte(mad);
+    lcd_cmd(inv ? 0x21 : 0x20);
     xSemaphoreGive(s_spi_mtx);
     gfx_set_backlight(g_cfg.brightness);
 }
+
+#if DISP_DRIVER == DISP_ILI9341
+static bool s_panel_st7789 = false;
+#endif
+#if DISP_DRIVER == DISP_ILI9341 && PIN_LCD_MISO >= 0
+/* The 2.8" CYD ships with either an ILI9341 or (two-USB "CYD2USB" boards) an ST7789
+ * on the same pins. Read the panel ID (RDDID 0x04) at a slow clock to tell them apart:
+ * an ST7789 answers 0x85 0x85 0x52, an ILI9341 answers zeros. The ILI9341 init would
+ * otherwise write 0x23 to 0xC0, which on an ST7789 is LCMCTRL with XMV set: it cancels
+ * the landscape MV bit and scrambles the picture. Returns true for an ST7789. */
+
+static bool probe_st7789(void)
+{
+    spi_device_handle_t rd = NULL;
+    spi_device_interface_config_t d = {
+        .clock_speed_hz = 4 * 1000 * 1000, .mode = 0,
+        .spics_io_num = PIN_LCD_CS, .queue_size = 1,
+    };
+    if (spi_bus_add_device(DISP_SPI_HOST, &d, &rd) != ESP_OK) return false;
+    spi_device_acquire_bus(rd, portMAX_DELAY);
+    uint8_t c = 0x04;
+    gpio_set_level(PIN_LCD_DC, 0);
+    spi_transaction_t t = { .length = 8, .tx_buffer = &c, .flags = SPI_TRANS_CS_KEEP_ACTIVE };
+    spi_device_polling_transmit(rd, &t);
+    gpio_set_level(PIN_LCD_DC, 1);
+    spi_transaction_t r = { .length = 32, .rxlength = 32,
+                            .flags = SPI_TRANS_USE_RXDATA | SPI_TRANS_USE_TXDATA };
+    spi_device_polling_transmit(rd, &r);
+    spi_device_release_bus(rd);
+    spi_bus_remove_device(rd);
+
+    uint32_t raw = ((uint32_t)r.rx_data[0] << 24) | ((uint32_t)r.rx_data[1] << 16) |
+                   ((uint32_t)r.rx_data[2] << 8) | r.rx_data[3];
+    uint32_t id1 = (raw >> 7) & 0xFFFFFF;   /* one dummy clock (datasheet) */
+    uint32_t id0 = (raw >> 8) & 0xFFFFFF;   /* no dummy clock */
+    bool st = ((id1 >> 16) == 0x85 && ((id1 >> 8) & 0xFF) == 0x85) ||
+              ((id0 >> 16) == 0x85 && ((id0 >> 8) & 0xFF) == 0x85);
+    ESP_LOGI(TAG, "panel RDDID raw %08lX -> %s", (unsigned long)raw, st ? "ST7789" : "ILI9341");
+    return st;
+}
+#endif
 
 static void park_pin_high(int pin)
 {
@@ -181,6 +254,9 @@ esp_err_t gfx_init(void)
         .max_transfer_sz = (int)band_bytes + 64,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(DISP_SPI_HOST, &bus, SPI_DMA_CH_AUTO));
+#if DISP_DRIVER == DISP_ILI9341 && PIN_LCD_MISO >= 0
+    s_panel_st7789 = probe_st7789();
+#endif
 
     spi_device_interface_config_t dev = {
         .clock_speed_hz = DISP_SPI_HZ,
@@ -212,7 +288,10 @@ esp_err_t gfx_init(void)
     lcd_cmd(0xC0); lcd_data(p1, 3);
     lcd_cmd(0xC1); lcd_byte(0xC5);
     lcd_cmd(0xC5); lcd_byte(0x0F);
-#elif DISP_DRIVER == DISP_ST7789
+#elif DISP_DRIVER == DISP_ST7789 || DISP_DRIVER == DISP_ILI9341
+#if DISP_DRIVER == DISP_ILI9341
+    if (s_panel_st7789) {
+#endif
     const uint8_t porch[] = {0x0C, 0x0C, 0x00, 0x33, 0x33};
     lcd_cmd(0xB2); lcd_data(porch, 5);
     lcd_cmd(0xB7); lcd_byte(0x35);
@@ -224,16 +303,25 @@ esp_err_t gfx_init(void)
     lcd_cmd(0xC6); lcd_byte(0x0F);
     const uint8_t pw[] = {0xA4, 0xA1};
     lcd_cmd(0xD0); lcd_data(pw, 2);
-#elif DISP_DRIVER == DISP_ILI9341
+#if DISP_DRIVER == DISP_ILI9341
+    /* ST7789 on a CYD 2.8: clear LCMCTRL so MADCTL / inversion mean what the ILI9341
+     * settings for this board say (MV|BGR landscape, no inversion) */
+    lcd_cmd(0xC0); lcd_byte(0x00);
+    } else {
     const uint8_t pwb[] = {0x00, 0xC1, 0x30};
     lcd_cmd(0xCF); lcd_data(pwb, 3);
-    lcd_cmd(0xC0); lcd_byte(0x23);
+    /* PWCTR1 VRH = 4.65 V. 0x24 rather than the usual 0x23 (4.60 V): if the panel is
+     * really an ST7789 that the ID probe could not read, 0xC0 is LCMCTRL there, and
+     * 0x24 sets only XBGR|XMH, where 0x23 sets XMV and XGS, which scramble the picture. */
+    lcd_cmd(0xC0); lcd_byte(0x24);
     lcd_cmd(0xC1); lcd_byte(0x10);
     const uint8_t vcm[] = {0x3E, 0x28};
     lcd_cmd(0xC5); lcd_data(vcm, 2);
     lcd_cmd(0xC7); lcd_byte(0x86);
     const uint8_t frm[] = {0x00, 0x18};
     lcd_cmd(0xB1); lcd_data(frm, 2);
+    }
+#endif
 #endif
 
     lcd_cmd(0x3A); lcd_byte(0x05); /* 16-bit RGB565 */
@@ -243,6 +331,7 @@ esp_err_t gfx_init(void)
     vTaskDelay(pdMS_TO_TICKS(20));
     xSemaphoreGive(s_spi_mtx);
 
+    color_fix_load();
     gfx_apply_config();
     ESP_LOGI(TAG, "%s display %dx%d ready (%d bands x %dpx, %uB RAM)",
              BOARD_NAME, SCREEN_W, SCREEN_H, NUM_BANDS, BAND_H, (unsigned)band_bytes);
