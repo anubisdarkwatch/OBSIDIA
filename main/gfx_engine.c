@@ -117,6 +117,47 @@ void gfx_apply_config(void)
     gfx_set_backlight(g_cfg.brightness);
 }
 
+#if DISP_DRIVER == DISP_ILI9341
+static bool s_panel_st7789 = false;
+#endif
+#if DISP_DRIVER == DISP_ILI9341 && PIN_LCD_MISO >= 0
+/* The 2.8" CYD ships with either an ILI9341 or (two-USB "CYD2USB" boards) an ST7789
+ * on the same pins. Read the panel ID (RDDID 0x04) at a slow clock to tell them apart:
+ * an ST7789 answers 0x85 0x85 0x52, an ILI9341 answers zeros. The ILI9341 init would
+ * otherwise write 0x23 to 0xC0, which on an ST7789 is LCMCTRL with XMV set: it cancels
+ * the landscape MV bit and scrambles the picture. Returns true for an ST7789. */
+
+static bool probe_st7789(void)
+{
+    spi_device_handle_t rd = NULL;
+    spi_device_interface_config_t d = {
+        .clock_speed_hz = 4 * 1000 * 1000, .mode = 0,
+        .spics_io_num = PIN_LCD_CS, .queue_size = 1,
+    };
+    if (spi_bus_add_device(DISP_SPI_HOST, &d, &rd) != ESP_OK) return false;
+    spi_device_acquire_bus(rd, portMAX_DELAY);
+    uint8_t c = 0x04;
+    gpio_set_level(PIN_LCD_DC, 0);
+    spi_transaction_t t = { .length = 8, .tx_buffer = &c, .flags = SPI_TRANS_CS_KEEP_ACTIVE };
+    spi_device_polling_transmit(rd, &t);
+    gpio_set_level(PIN_LCD_DC, 1);
+    spi_transaction_t r = { .length = 32, .rxlength = 32,
+                            .flags = SPI_TRANS_USE_RXDATA | SPI_TRANS_USE_TXDATA };
+    spi_device_polling_transmit(rd, &r);
+    spi_device_release_bus(rd);
+    spi_bus_remove_device(rd);
+
+    uint32_t raw = ((uint32_t)r.rx_data[0] << 24) | ((uint32_t)r.rx_data[1] << 16) |
+                   ((uint32_t)r.rx_data[2] << 8) | r.rx_data[3];
+    uint32_t id1 = (raw >> 7) & 0xFFFFFF;   /* one dummy clock (datasheet) */
+    uint32_t id0 = (raw >> 8) & 0xFFFFFF;   /* no dummy clock */
+    bool st = ((id1 >> 16) == 0x85 && ((id1 >> 8) & 0xFF) == 0x85) ||
+              ((id0 >> 16) == 0x85 && ((id0 >> 8) & 0xFF) == 0x85);
+    ESP_LOGI(TAG, "panel RDDID raw %08lX -> %s", (unsigned long)raw, st ? "ST7789" : "ILI9341");
+    return st;
+}
+#endif
+
 static void park_pin_high(int pin)
 {
     if (pin < 0) return;
@@ -181,6 +222,9 @@ esp_err_t gfx_init(void)
         .max_transfer_sz = (int)band_bytes + 64,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(DISP_SPI_HOST, &bus, SPI_DMA_CH_AUTO));
+#if DISP_DRIVER == DISP_ILI9341 && PIN_LCD_MISO >= 0
+    s_panel_st7789 = probe_st7789();
+#endif
 
     spi_device_interface_config_t dev = {
         .clock_speed_hz = DISP_SPI_HZ,
@@ -212,7 +256,10 @@ esp_err_t gfx_init(void)
     lcd_cmd(0xC0); lcd_data(p1, 3);
     lcd_cmd(0xC1); lcd_byte(0xC5);
     lcd_cmd(0xC5); lcd_byte(0x0F);
-#elif DISP_DRIVER == DISP_ST7789
+#elif DISP_DRIVER == DISP_ST7789 || DISP_DRIVER == DISP_ILI9341
+#if DISP_DRIVER == DISP_ILI9341
+    if (s_panel_st7789) {
+#endif
     const uint8_t porch[] = {0x0C, 0x0C, 0x00, 0x33, 0x33};
     lcd_cmd(0xB2); lcd_data(porch, 5);
     lcd_cmd(0xB7); lcd_byte(0x35);
@@ -224,7 +271,11 @@ esp_err_t gfx_init(void)
     lcd_cmd(0xC6); lcd_byte(0x0F);
     const uint8_t pw[] = {0xA4, 0xA1};
     lcd_cmd(0xD0); lcd_data(pw, 2);
-#elif DISP_DRIVER == DISP_ILI9341
+#if DISP_DRIVER == DISP_ILI9341
+    /* ST7789 on a CYD 2.8: clear LCMCTRL so MADCTL / inversion mean what the ILI9341
+     * settings for this board say (MV|BGR landscape, no inversion) */
+    lcd_cmd(0xC0); lcd_byte(0x00);
+    } else {
     const uint8_t pwb[] = {0x00, 0xC1, 0x30};
     lcd_cmd(0xCF); lcd_data(pwb, 3);
     lcd_cmd(0xC0); lcd_byte(0x23);
@@ -234,6 +285,8 @@ esp_err_t gfx_init(void)
     lcd_cmd(0xC7); lcd_byte(0x86);
     const uint8_t frm[] = {0x00, 0x18};
     lcd_cmd(0xB1); lcd_data(frm, 2);
+    }
+#endif
 #endif
 
     lcd_cmd(0x3A); lcd_byte(0x05); /* 16-bit RGB565 */
