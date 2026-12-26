@@ -55,7 +55,7 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 | **Amazon Echo Show 5 2nd Gen** (`echo-show-5/`) | MT8163 (Android) | 960×480 Widescreen + Far-Field Mic + BLE + Wi-Fi + T-Deck Bridge | **Android Kiosk Launcher** |
 | **LilyGo T-Dongle-C5** (`tdongle-c5`) | ESP32-C5 | 160×80 ST7735S + 5 GHz + 802.15.4 + SD | Supported |
 | **M5Stack StickS3** (`sticks3`) | ESP32-S3 | 240×135 ST7789 + M5PM1 + BMI270 Gyro + ES8311 Mic | Supported |
-| **CYD 3.2" Cap** (`cyd-32`) & **2.8" CYD** (`cyd`, ILI9341 or two-USB ST7789 screen; on the two-USB board set SYSTEM > SCREEN COLORS to SWAP R/B) | ESP32 | 320×240 ST7789 / ILI9341 + Touch | Supported |
+| **CYD 3.2" Cap** (`cyd-32`) & **2.8" CYD** (`cyd`, ILI9341 or two-USB ST7789 screen; on the two-USB board set SYSTEM > SCREEN COLORS to SWAP R/B; touch is calibrated on first boot, redo it from SYSTEM > TOUCH CALIBRATE) | ESP32 | 320×240 ST7789 / ILI9341 + Touch | Supported |
 | **RockBase NM-CYD-C5 + NM-RF-HAT** (`nm-cyd-c5`) | ESP32-C5 | 320×240 ST7789 + 5 GHz + 802.15.4 + RF-HAT | Supported |
 | **LilyGo T-Display P4** (`tdisplay-p4`) | ESP32-P4 + C6 | 4.1" AMOLED 568×1232 + SX1262 + ES8311 + GPS + IMU | Planned |
 

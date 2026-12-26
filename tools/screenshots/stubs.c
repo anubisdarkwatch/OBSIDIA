@@ -25,3 +25,8 @@ void lora_mesh_cycle_mode(void){} esp_err_t lora_mesh_send_text(const char *t){(
 bool sd_store_save_track_clip(const freq_state_t *f, char *o, size_t n){(void)f; if(o&&n) o[0]=0; return false;}
 void rf_scales_set_focus(const uint8_t mac[6], bool is_ap, uint8_t ch){ (void)mac;(void)is_ap;(void)ch; g_rf.focus_on=true; }
 void rf_scales_clear_focus(void){ g_rf.focus_on=false; }
+bool input_hal_has_resistive_touch(void){ return false; }
+bool input_hal_touch_raw(uint16_t *rx, uint16_t *ry){ (void)rx; (void)ry; return false; }
+bool input_hal_touch_calibrated(void){ return true; }
+void input_hal_touch_set_cal(int16_t xa, int16_t xb, int16_t ya, int16_t yb, bool swap){ (void)xa;(void)xb;(void)ya;(void)yb;(void)swap; }
+int gpio_get_level(int pin){ (void)pin; return 1; }

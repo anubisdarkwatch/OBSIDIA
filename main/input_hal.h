@@ -34,3 +34,13 @@ esp_err_t input_hal_init(void);
 input_event_t input_hal_poll(uint32_t now_ms);
 /* Returns shared i2c_master_bus_handle_t (as void*) on boards with I2C peripherals (StickS3, T-Deck) */
 void *input_hal_get_i2c_bus(void);
+
+/* Resistive touch calibration (XPT2046 boards). raw_touch returns an averaged raw
+ * sample while the panel is pressed. A calibration maps raw -> screen: screen x
+ * comes from raw X (or raw Y when swap is set), xa/xb are the raw values at screen
+ * x = CAL_MARGIN and x = SCREEN_W - 1 - CAL_MARGIN, ya/yb likewise for y. */
+#define TOUCH_CAL_MARGIN 30
+bool input_hal_has_resistive_touch(void);
+bool input_hal_touch_raw(uint16_t *rx, uint16_t *ry);
+bool input_hal_touch_calibrated(void);
+void input_hal_touch_set_cal(int16_t xa, int16_t xb, int16_t ya, int16_t yb, bool swap);

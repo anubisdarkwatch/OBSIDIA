@@ -8,8 +8,10 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_timer.h"
+#include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -1396,7 +1398,7 @@ static void draw_lora_nodes(const rf_state_t *rf, const lora_state_t *lr)
 /* =========================================================================
  * SYSTEM MENU — brand header + selectable settings rows
  * ========================================================================= */
-typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
+typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
 #define SYS_ROW_Y0   112
 #define SYS_ROW_H    30
 #define SYS_ROWS_VIS 4
@@ -1442,6 +1444,14 @@ static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, 
         *col = OB_GOLD;
         break;
     }
+    case SYS_TOUCH:
+        *title = "TOUCH CALIBRATE";
+        if (input_hal_has_resistive_touch())
+            snprintf(sub, sn, "%s", input_hal_touch_calibrated() ? "TAP 4 CROSSES TO REDO" : "NOT CALIBRATED YET");
+        else snprintf(sub, sn, "NOT NEEDED ON THIS BOARD");
+        snprintf(val, vn, "%s", input_hal_has_resistive_touch() ? "RUN" : "--");
+        *col = OB_EMERALD;
+        break;
     case SYS_CSI:
         *title = "CSI SENSITIVITY";
         snprintf(sub, sn, "TRIPWIRE MOTION THRESHOLD");
@@ -1545,6 +1555,9 @@ static void sys_activate(sys_row_t r, int dir, uint32_t now_ms)
         break;
     case SYS_COLOR:
         gfx_cycle_color_fix();
+        break;
+    case SYS_TOUCH:
+        if (input_hal_has_resistive_touch()) obsidia_ui_touch_calibrate(true);
         break;
     case SYS_CSI: {
         int v = (int)g_cfg.csi_sensitivity + (dir < 0 ? -1 : 1);
@@ -1668,6 +1681,111 @@ static void boot_cb(void *arg)
         ob_fill(SCREEN_W / 2 - 90, 222, pw, 6,
                       gfx_lerp_col(OB_CRIMSON, OB_GOLD, (uint8_t)(pw * 255 / 180)));
     }
+}
+
+/* ---- resistive touch calibration ---- */
+typedef struct { int step; int tx, ty; const char *msg; uint16_t msg_col; } tcal_view_t;
+
+static void tcal_cb(void *arg)
+{
+    const tcal_view_t *v = (const tcal_view_t *)arg;
+    gfx_clear(OB_BG);
+    gfx_rtext_center(SCREEN_W / 2, 74, "TOUCH CALIBRATION", OB_CYAN, RFONT_MD);
+    char line[56];
+    if (v->step < 4) snprintf(line, sizeof(line), "TAP THE CENTRE OF THE CROSS  (%d/4)", v->step + 1);
+    else snprintf(line, sizeof(line), "SAVED");
+    gfx_rtext_center(SCREEN_W / 2, 100, line, OB_TEXT, RFONT_SM);
+    gfx_rtext_center(SCREEN_W / 2, 120, "USE A STYLUS OR FINGERNAIL", OB_MUTED, RFONT_SM);
+    if (v->msg) gfx_rtext_center(SCREEN_W / 2, 150, v->msg, v->msg_col, RFONT_SM);
+    if (v->step < 4) {
+        gfx_hline(v->tx - 14, v->ty, 29, OB_GOLD);
+        gfx_vline(v->tx, v->ty - 14, 29, OB_GOLD);
+        gfx_circle(v->tx, v->ty, 8, OB_CRIMSON);
+        gfx_circle(v->tx, v->ty, 9, OB_CRIMSON);
+    }
+}
+
+static void tcal_wait_release(void)
+{
+    uint16_t rx, ry;
+    int quiet = 0;
+    while (quiet < 12) {                  /* ~120 ms with no press */
+        quiet = input_hal_touch_raw(&rx, &ry) ? 0 : quiet + 1;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+/* Waits up to timeout_ms for a steady press; returns its averaged raw position */
+static bool tcal_wait_press(uint16_t *ox, uint16_t *oy, uint32_t timeout_ms)
+{
+    uint32_t t0 = (uint32_t)(esp_timer_get_time() / 1000);
+    uint32_t sx = 0, sy = 0;
+    int n = 0;
+    while ((uint32_t)(esp_timer_get_time() / 1000) - t0 < timeout_ms) {
+        uint16_t rx, ry;
+        if (input_hal_touch_raw(&rx, &ry)) {
+            if (n >= 3 && (abs((int)rx - (int)(sx / n)) > 250 || abs((int)ry - (int)(sy / n)) > 250)) {
+                sx = sy = 0; n = 0;       /* finger slid: start over */
+            }
+            sx += rx; sy += ry; n++;
+            if (n >= 12) { *ox = (uint16_t)(sx / n); *oy = (uint16_t)(sy / n); return true; }
+        } else {
+            sx = sy = 0; n = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return false;
+}
+
+bool obsidia_ui_touch_calibrate(bool force)
+{
+    if (!input_hal_has_resistive_touch()) return false;
+    if (!force && input_hal_touch_calibrated()) {
+        bool boot_held = (PIN_BTN_A >= 0) && gpio_get_level(PIN_BTN_A) == 0;
+        if (!boot_held) return false;
+    }
+    const int m = TOUCH_CAL_MARGIN;
+    const int tx[4] = { m, SCREEN_W - 1 - m, SCREEN_W - 1 - m, m };
+    const int ty[4] = { m, m, SCREEN_H - 1 - m, SCREEN_H - 1 - m };
+    const char *msg = NULL;
+    uint16_t col = OB_AMBER;
+
+    for (int attempt = 0; attempt < 3; attempt++) {
+        uint16_t rx[4], ry[4];
+        int got = 0;
+        tcal_wait_release();
+        for (; got < 4; got++) {
+            tcal_view_t v = { got, tx[got], ty[got], msg, col };
+            gfx_render_frame(tcal_cb, &v);
+            /* 30 s for the first cross (so a board left alone still boots), 15 s after */
+            if (!tcal_wait_press(&rx[got], &ry[got], got == 0 ? 30000 : 15000)) break;
+            tcal_wait_release();
+        }
+        if (got < 4) return false;                    /* timed out: keep what we had */
+
+        /* Screen x follows whichever raw axis changes most between the left and right crosses */
+        int dxr = abs(((int)rx[1] + rx[2]) - ((int)rx[0] + rx[3]));
+        int dyr = abs(((int)ry[1] + ry[2]) - ((int)ry[0] + ry[3]));
+        bool swap = dyr > dxr;
+        const uint16_t *ax = swap ? ry : rx, *ay = swap ? rx : ry;
+        int xa = (ax[0] + ax[3]) / 2, xb = (ax[1] + ax[2]) / 2;   /* left, right */
+        int ya = (ay[0] + ay[1]) / 2, yb = (ay[2] + ay[3]) / 2;   /* top, bottom */
+        if (g_cfg.rotation_flip) {        /* crosses were drawn rotated: store unrotated */
+            int t = xa; xa = xb; xb = t;
+            t = ya; ya = yb; yb = t;
+        }
+        if (abs(xb - xa) < 600 || abs(yb - ya) < 600) {
+            msg = "THAT DID NOT LINE UP, LET'S TRY AGAIN";
+            col = OB_AMBER;
+            continue;
+        }
+        input_hal_touch_set_cal((int16_t)xa, (int16_t)xb, (int16_t)ya, (int16_t)yb, swap);
+        tcal_view_t v = { 4, 0, 0, "TOUCH IS READY", OB_EMERALD };
+        gfx_render_frame(tcal_cb, &v);
+        vTaskDelay(pdMS_TO_TICKS(700));
+        return true;
+    }
+    return false;
 }
 
 void obsidia_ui_play_boot(void)

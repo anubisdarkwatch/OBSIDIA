@@ -49,6 +49,7 @@ void app_main(void)
 #if BOARD_TIER == TIER_DECK
     obsidia_ui_init();
     obsidia_ui_play_boot();
+    obsidia_ui_touch_calibrate(false);   /* first boot, or BOOT held: resistive panels only */
 #else
     scales_ui_init();
     scales_ui_play_boot();
