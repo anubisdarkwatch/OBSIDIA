@@ -1696,13 +1696,12 @@ static void ss_cb(void *arg)
     uint32_t now_ms = *(const uint32_t *)arg;
     gfx_clear(OB_BG);
     draw_hieroglyph_rain(now_ms, OB_GOLD, false);
-    /* slow sideways drift so the same pixels are not lit for hours */
-    float ph = (float)(now_ms % 60000U) / 60000.0f * 6.2831853f;
-    int span = (SCREEN_W - OBSIDIA_SPLASH_W) / 2;
-    int x = span + (int)(sinf(ph) * (float)(span > 24 ? 24 : span));
-    int y = 2 + (int)(sinf(ph * 2.0f) * 2.0f);
+    /* centred and still (the glyph rain keeps the screen moving). The head art sits
+     * about 4 px right of centre inside the 240 px splash, so nudge it back. */
+    int x = (SCREEN_W - OBSIDIA_SPLASH_W) / 2 - 4;
+    int y = 2;
     gfx_blit_scan(x, y, OBSIDIA_SPLASH_W, OBSIDIA_SPLASH_H, obsidia_splash_rgb, OBSIDIA_SPLASH_H, 0);
-    int cx = x + OBSIDIA_SPLASH_W / 2;
+    int cx = SCREEN_W / 2;
     gfx_rtext_center(cx + 1, 173, "OBSIDIA", OB_CRIMSON, RFONT_LG);
     gfx_rtext_center(cx,     172, "OBSIDIA", OB_TEXT, RFONT_LG);
     uint8_t pulse = (uint8_t)(128 + 127 * sinf((float)(now_ms % 2400U) / 2400.0f * 6.2831853f));
