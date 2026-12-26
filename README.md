@@ -10,7 +10,8 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 
 <table>
 <tr><td align="center"><img src="docs/screens/00_home_blue.png" width="280" alt="Home: Blue Team"><br><sub>Home: Blue Team</sub></td><td align="center"><img src="docs/screens/01_home_audio.png" width="280" alt="Home: DJ // Audio"><br><sub>Home: DJ // Audio</sub></td><td align="center"><img src="docs/screens/02_home_lora.png" width="280" alt="Home: LoRa Mesh"><br><sub>Home: LoRa Mesh</sub></td></tr>
-<tr><td align="center"><img src="docs/screens/10_surveillance.png" width="280" alt="Surveillance: BLE trackers"><br><sub>Surveillance: BLE trackers</sub></td><td align="center"><img src="docs/screens/11_drone_rf.png" width="280" alt="Drone // RF: Remote ID"><br><sub>Drone // RF: Remote ID</sub></td><td align="center"><img src="docs/screens/20_wifi_recon.png" width="280" alt="Wi-Fi Recon: security grades"><br><sub>Wi-Fi Recon: security grades</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/10_surveillance.png" width="280" alt="Surveillance: trackers, cameras + maker names"><br><sub>Surveillance: trackers, cameras + maker names</sub></td><td align="center"><img src="docs/screens/11_drone_rf.png" width="280" alt="Drone // RF: decoded Remote ID"><br><sub>Drone // RF: decoded Remote ID</sub></td><td align="center"><img src="docs/screens/14_signal_finder.png" width="280" alt="Signal Finder: warmer / colder"><br><sub>Signal Finder: warmer / colder</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/13_wifi_ids.png" width="280" alt="Wi-Fi IDS: fake AP + evil twin"><br><sub>Wi-Fi IDS: fake AP + evil twin</sub></td><td align="center"><img src="docs/screens/20_wifi_recon.png" width="280" alt="Wi-Fi Recon: security grades"><br><sub>Wi-Fi Recon: security grades</sub></td><td></td></tr>
 <tr><td align="center"><img src="docs/screens/30_track_id.png" width="280" alt="Track ID + WAV clip log"><br><sub>Track ID + WAV clip log</sub></td><td align="center"><img src="docs/screens/32_camelot.png" width="280" alt="Camelot keys + piano scales"><br><sub>Camelot keys + piano scales</sub></td><td align="center"><img src="docs/screens/33_soundcheck.png" width="280" alt="Soundcheck RTA + booth SPL"><br><sub>Soundcheck RTA + booth SPL</sub></td></tr>
 <tr><td align="center"><img src="docs/screens/40_mesh_chat.png" width="280" alt="Mesh Chat: Meshtastic + MeshCore"><br><sub>Mesh Chat: Meshtastic + MeshCore</sub></td><td align="center"><img src="docs/screens/41_nodes.png" width="280" alt="LoRa nodes"><br><sub>LoRa nodes</sub></td><td align="center"><img src="docs/screens/50_system.png" width="280" alt="System settings"><br><sub>System settings</sub></td></tr>
 </table>
@@ -22,11 +23,14 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 ## Four Core Pillars
 
 1. **Blue Team — Anti-Surveillance & Defense (`Cyan`)**
-   - **BLE Surveillance Watch:** Passive detection of **Apple AirTags**, **Flock Safety LPR cameras**, **Axon Bodycams**, **Meta Ray-Ban Smart Glasses**, **Samsung SmartTags**, **Tile**, **Flipper Zero**, and **FAA Drone Remote ID**.
-   - **Wi-Fi IDS:** Real-time Deauth/Disassoc flood & Evil Twin anomaly monitoring + 2.4 GHz channel spectrum.
+   - **BLE Surveillance Watch:** Passive detection of **Apple Find My / AirTags** (flags tags *away from their owner*), **Samsung SmartTags**, **Google Find Hub tags**, **Tile**, **Chipolo**, **Flipper Zero**, **Axon Bodycams** and **Meta Ray-Ban Smart Glasses**, with the **maker name** of every public address (IEEE OUI list built in).
+   - **Surveillance cameras:** **Flock Safety** LPR cameras over Bluetooth *and* Wi-Fi (camera SSIDs, maker prefixes, the cameras' battery packs) plus **Raven** gunshot sensors; weaker signs show as `MAYBE CAM`.
+   - **Drone Remote ID (ASTM F3411):** Full decode over Bluetooth and Wi-Fi beacons: serial, airborne / ground / **emergency**, altitude, height, speed, the operator's Self-ID text and the **pilot's distance and direction**.
+   - **Signal Finder:** Press `OK` (or tap a row) on any tracker, camera, drone or AP to lock onto it and walk it down with a live dBm gauge: *GETTING WARMER / COLDER / RIGHT HERE*.
+   - **Wi-Fi IDS:** Real-time Deauth/Disassoc flood & Evil Twin monitoring, a **Fake AP** watch (one radio answering to 3+ network names, e.g. a Pineapple) + 2.4 GHz channel spectrum.
    - **Wi-Fi CSI Motion Tripwire:** Live room-reflection motion oscilloscope with Arm/Disarm.
 2. **Red Team — Authorized Recon & Audit (`Crimson`)**
-   - **Wi-Fi Recon:** Live AP scanner with channel, MAC/BSSID, RSSI LED meters, and security grading (`OPEN`, `WEP`, `WPA2`, `WPA3`).
+   - **Wi-Fi Recon:** Live AP scanner with channel, router maker, RSSI LED meters, and security grading (`OPEN`, `WEP`, `WPA2`, `WPA3`).
    - **Probe OSINT:** Captures saved-network probe requests broadcast by nearby devices.
    - **Authorized Lab Beacon:** Benign `OBSIDIA-LAB` test beacon for verifying Blue Team sensors.
 3. **DJ / Audio — Live Booth & Music (`Violet / Gold`)**
@@ -113,3 +117,11 @@ See [`echo-show-5/`](echo-show-5/) for the 60 FPS `960×480` Android Home Launch
 ---
 
 *For authorized security research, defensive anti-surveillance awareness, off-grid LoRa experimentation, and live DJ performance.*
+
+---
+
+## Credits
+
+- Tracker, Remote ID, camera-sign, fake-AP and maker-name logic ported from [HexDeck](https://github.com/anubisdarkwatch/hexdeck).
+- Flock / Raven detection signs from [flock-you](https://github.com/colonelpanichacks/flock-you) (MIT, © 2026 colonelpanichacks; thanks @NitekryDPaul and DeFlockJoplin). See [`docs/credits.txt`](docs/credits.txt).
+- Maker names from the IEEE OUI registry via the [`oui-data`](https://www.npmjs.com/package/oui-data) package; regenerate with `python3 tools/makers.py`.

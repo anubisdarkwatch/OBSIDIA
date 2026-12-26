@@ -23,3 +23,5 @@ void freq_step_key(int d){(void)d;} void freq_step_target_bpm(int d){(void)d;} v
 void freq_tap_tempo(void){} void freq_toggle_half_double(void){}
 void lora_mesh_cycle_mode(void){} esp_err_t lora_mesh_send_text(const char *t){(void)t;return 0;} void lora_mesh_set_mode(lora_mode_t m){(void)m;}
 bool sd_store_save_track_clip(const freq_state_t *f, char *o, size_t n){(void)f; if(o&&n) o[0]=0; return false;}
+void rf_scales_set_focus(const uint8_t mac[6], bool is_ap, uint8_t ch){ (void)mac;(void)is_ap;(void)ch; g_rf.focus_on=true; }
+void rf_scales_clear_focus(void){ g_rf.focus_on=false; }

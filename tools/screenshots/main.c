@@ -18,8 +18,9 @@ static void save(const char *name){
 }
 static void home(void){ for(int i=0;i<3;i++) ev(IN_HOME,0); }
 static void go(int pil,int tool){ home(); ev(IN_KEY,'1'+pil); ev(IN_ACTION,0); if(pil==4) return; for(int i=0;i<tool;i++) ev(IN_NEXT,0); ev(IN_ACTION,0); }
-static void ble(int i,const char*mac3,ble_kind_t k,int rssi,int seen,bool sh,const char*l){ rf_ble_t *b=&g_rf.ble[i]; b->mac[3]=mac3[0];b->mac[4]=mac3[1];b->mac[5]=mac3[2]; b->kind=k;b->rssi=rssi;b->seen=seen;b->is_shadow=sh;b->last_ms=1; strcpy(b->label,l); }
-static void ap(int i,const char*s,int ch,int band,int rssi,int auth,bool ax,bool tw){ rf_ap_t*a=&g_rf.aps[i]; strcpy(a->ssid,s);a->channel=ch;a->band=band;a->rssi=rssi;a->auth_lvl=auth;a->is_wifi6=ax;a->flag_twin=tw;a->last_ms=1;a->bssid[3]=0x3a+i;a->bssid[4]=0x91;a->bssid[5]=0x10+i*7; }
+static void ble(int i,unsigned oui,const char*mac3,ble_kind_t k,int rssi,int seen,bool sh,const char*l){ rf_ble_t *b=&g_rf.ble[i]; b->mac[0]=oui>>16;b->mac[1]=oui>>8;b->mac[2]=oui; b->mac[3]=mac3[0];b->mac[4]=mac3[1];b->mac[5]=mac3[2]; b->rand_addr=(oui==0); if(!oui) b->mac[0]=0x5A; b->kind=k;b->rssi=rssi;b->seen=seen;b->is_shadow=sh;b->last_ms=1; strcpy(b->label,l); }
+static const unsigned AP_OUI[]={0x50C7BF,0x9C3DCF,0x245A4C,0x60A44C,0x02AB11,0x58EF68,0xF4F26D};
+static void ap(int i,const char*s,int ch,int band,int rssi,int auth,bool ax,bool tw){ rf_ap_t*a=&g_rf.aps[i]; a->bssid[0]=AP_OUI[i]>>16;a->bssid[1]=AP_OUI[i]>>8;a->bssid[2]=AP_OUI[i]; strcpy(a->ssid,s);a->channel=ch;a->band=band;a->rssi=rssi;a->auth_lvl=auth;a->is_wifi6=ax;a->flag_twin=tw;a->last_ms=1;a->bssid[3]=0x3a+i;a->bssid[4]=0x91;a->bssid[5]=0x10+i*7; }
 static void msg(int i,lora_net_t n,bool out,const char*s,const char*t,int rssi,int snr,int h,int age){ lora_msg_t*m=&g_lr.msgs[i]; m->net=n;m->outgoing=out;strcpy(m->sender,s);strcpy(m->text,t);m->rssi=rssi;m->snr=snr;m->hops=h;m->age_sec=age; }
 static void node(int i,lora_net_t n,const char*s,int rssi,int snr,int h,int role,int pk,int age){ lora_node_t*d=&g_lr.nodes[i]; d->net=n;strcpy(d->name,s);d->rssi=rssi;d->snr=snr;d->hops=h;d->role=role;d->pkts=pk;d->age_sec=age; }
 
@@ -29,12 +30,23 @@ int main(void){
   g_rf.threat_score=38; g_rf.uptime_sec=4*3600+17*60; g_rf.sd_mounted=true; g_rf.twin_anom=1; g_rf.deauth_pps=0; g_rf.deauth_total=42;
   strcpy(g_rf.flagged_ssid,"CoffeeHouse_Guest"); g_rf.rf_activity=46; g_rf.jam_channels=1;
   int spec[13]={22,18,30,64,40,72,58,20,26,48,80,30,12}; for(int i=0;i<13;i++) g_rf.spec_2g[i]=spec[i];
-  ble(0,"\x4f\x2a\x91",BLE_AIRTAG,-58,9,true,"AirTag");
-  ble(1,"\xc4\x10\x7e",BLE_DRONE_RID,-71,14,false,"DJI Mini 4");
-  ble(2,"\x88\x3d\x02",BLE_FLOCK,-79,22,false,"Flock LPR");
-  ble(3,"\x21\x9b\xe0",BLE_TILE,-84,3,false,"Tile");
-  ble(4,"\x5a\x5a\x01",BLE_GENERIC,-66,40,false,"Pixel Buds");
-  ble(5,"\x77\x01\x3c",BLE_META_GLASSES,-90,2,false,"Ray-Ban Meta");
+  ble(0,0,"\x4f\x2a\x91",BLE_AIRTAG,-58,9,true,"AirTag");
+  ble(1,0xA4CF12,"\xc4\x10\x7e",BLE_FLOCK,-71,14,false,"Cam Battery");
+  ble(2,0xB41E52,"\x88\x3d\x02",BLE_FLOCK,-79,22,false,"Flock Wi-Fi"); g_rf.ble[2].via=1;
+  ble(3,0,"\x21\x9b\xe0",BLE_TILE,-84,3,false,"Tile"); g_rf.ble[3].away=true;
+  ble(4,0x3C286D,"\x5a\x5a\x01",BLE_GENERIC,-66,40,false,"Pixel Buds");
+  ble(5,0,"\x77\x01\x3c",BLE_META_GLASSES,-90,2,false,"Ray-Ban Meta");
+  ble(6,0,"\x19\x44\xa0",BLE_DRONE_RID,-69,31,false,"Drone RID");
+  /* decoded Remote ID drones */
+  rd_drone_t *d=&g_rf.drones[0]; rd_drone_clear(d); strcpy(d->id,"1581F5FHC236Q00B"); strcpy(d->text,"Roof inspection");
+  d->airborne=true; d->located=true; d->lat=37.77490; d->lon=-122.41940; d->pilot=true; d->pilot_lat=37.77310; d->pilot_lon=-122.42110;
+  d->alt=184; d->height=118; d->speed=6.5f; d->heading=120; d->rssi=-69; d->last_ms=1; d->mac[0]=0x5A; d->mac[3]=0x19; d->mac[4]=0x44; d->mac[5]=0xA0;
+  d=&g_rf.drones[1]; rd_drone_clear(d); strcpy(d->id,"F3411-DEMO-7781"); d->emergency=true; d->airborne=true; d->located=true;
+  d->mac[0]=0x60; d->mac[1]=0x60; d->mac[2]=0x1F; d->mac[3]=0x2B; d->mac[4]=0x7C; d->mac[5]=0x55;
+  d->lat=37.7801; d->lon=-122.4102; d->alt=92; d->height=61; d->speed=12.0f; d->rssi=-81; d->via=1; d->last_ms=2;
+  /* a fake AP */
+  rf_fake_t *f=&g_rf.fakes[0]; f->mac[0]=0x02; f->mac[3]=0x6E; f->mac[4]=0x3F; f->mac[5]=0x01; f->channel=6; f->rssi=-58; f->names=7;
+  strcpy(f->name[0],"attwifi"); strcpy(f->name[1],"Starbucks WiFi"); f->last_ms=1; g_rf.fake_aps=1;
   ap(0,"CoffeeHouse_Guest",6,0,-48,0,false,true); ap(1,"NETGEAR-5G",36,1,-55,2,true,false);
   ap(2,"Studio Booth",11,0,-61,3,true,false); ap(3,"xfinitywifi",1,0,-67,0,false,false);
   ap(4,"",6,0,-73,2,false,false); ap(5,"Linksys_2F",11,0,-80,1,false,false); ap(6,"DIRECT-HP-Print",6,0,-82,2,false,false);
@@ -64,7 +76,13 @@ int main(void){
   ev(IN_KEY,'3'); save("01_home_audio");
   ev(IN_KEY,'4'); save("02_home_lora");
   go(0,0); save("10_surveillance");
+  go(0,1); save("13_wifi_ids");
   go(0,2); save("11_drone_rf");
+  /* Signal Finder on the top Surveillance row, walking closer */
+  go(0,0); save("10_surveillance"); ev(IN_ACTION,0);
+  { int walk[]={-88,-86,-87,-84,-82,-83,-79,-77,-78,-74,-72,-70,-71,-67,-66,-63,-64,-61,-59,-60,-57,-55};
+    for(unsigned i=0;i<sizeof walk/sizeof *walk;i++){ g_rf.focus_on=true; g_rf.focus_rssi=walk[i]; g_rf.focus_hits++; g_rf.focus_ms=now_ms; obsidia_ui_render(&g_rf,&g_fq,&g_lr,now_ms); now_ms+=400; } }
+  g_rf.focus_ms=now_ms; save("14_signal_finder"); ev(IN_HOME,0);
   go(1,0); save("20_wifi_recon");
   go(2,0); save("30_track_id");
   go(2,2); save("32_camelot");

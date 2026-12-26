@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "rf_decode.h"
 
 #define RF_MAX_APS         40
 #define RF_MAX_BLE         24
@@ -13,6 +14,8 @@
 #define RF_SPEC_5G_BINS    16
 #define RF_ED_CHANNELS     16
 #define RF_CSI_WAVE_LEN    64
+#define RF_MAX_DRONES      6
+#define RF_MAX_FAKES       4
 #define RF_AP_SSID         "OBSIDIA"
 
 typedef enum {
@@ -36,6 +39,8 @@ typedef enum {
     BLE_FLOCK,
     BLE_AXON,
     BLE_META_GLASSES,
+    BLE_TAG_OTHER,        /* Chipolo and other item trackers */
+    BLE_CAM_MAYBE,        /* radio that fits a roadside camera, but also other devices */
 } ble_kind_t;
 
 typedef struct {
@@ -60,8 +65,21 @@ typedef struct {
     uint32_t   seen;
     uint64_t   last_ms;
     bool       is_shadow;
+    bool       away;       /* tracker says it is apart from its owner */
+    bool       rand_addr;  /* random (private) address: no maker */
+    uint8_t    via;        /* 0 = Bluetooth, 1 = Wi-Fi (camera signs) */
     char       label[14];
 } rf_ble_t;
+
+/* A radio that answers to many network names: a fake ("Pineapple") AP */
+typedef struct {
+    uint8_t  mac[6];
+    uint8_t  channel;
+    int8_t   rssi;
+    uint8_t  names;
+    char     name[2][21];
+    uint64_t last_ms;
+} rf_fake_t;
 
 typedef struct {
     uint8_t  src_mac[6];
@@ -83,6 +101,7 @@ typedef struct {
     uint16_t ble_trackers;
     uint16_t ble_drones;
     uint16_t cam_suspects;
+    uint16_t fake_aps;
     uint8_t  jam_channels;
     uint8_t  threat_score;    /* 0..100 */
     int8_t   scales_tilt;     /* -100..+100 */
@@ -114,6 +133,17 @@ typedef struct {
     /* Live tables */
     rf_ap_t  aps[RF_MAX_APS];
     rf_ble_t ble[RF_MAX_BLE];
+    rd_drone_t drones[RF_MAX_DRONES];   /* decoded Remote ID (Bluetooth + Wi-Fi) */
+    rf_fake_t  fakes[RF_MAX_FAKES];
+
+    /* Signal Finder target */
+    bool     focus_on;
+    bool     focus_is_ap;
+    uint8_t  focus_mac[6];
+    uint8_t  focus_channel;
+    int8_t   focus_rssi;     /* latest raw reading */
+    uint32_t focus_hits;     /* readings so far: the UI samples on change */
+    uint64_t focus_ms;
 
     /* System status */
     bool     ap_running;
@@ -140,6 +170,12 @@ void rf_scales_toggle_beacon_lab(void);
 void rf_scales_request_scan(void);
 void rf_scales_set_sd_info(bool mounted, uint32_t records);
 
-/* BLE ingestion */
+/* Signal Finder: follow one AP (by BSSID, on its channel) or BLE device */
+void rf_scales_set_focus(const uint8_t mac[6], bool is_ap, uint8_t channel);
+void rf_scales_clear_focus(void);
+
+/* BLE ingestion. mac in display order (most significant byte first). */
 void rf_scales_ingest_ble(const uint8_t mac[6], uint32_t fp, ble_kind_t kind,
-                          int8_t rssi, const char *label);
+                          int8_t rssi, const char *label, bool rand_addr, bool away);
+/* One 25-byte Remote ID message heard from mac (via: 0 BLE, 1 Wi-Fi) */
+void rf_scales_ingest_drone(const uint8_t mac[6], int8_t rssi, uint8_t via, const uint8_t *msg);
