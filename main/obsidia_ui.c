@@ -1684,7 +1684,7 @@ static void boot_cb(void *arg)
 }
 
 /* ---- resistive touch calibration ---- */
-typedef struct { int step; int tx, ty; const char *msg; uint16_t msg_col; } tcal_view_t;
+typedef struct { int step; int tx, ty; const char *msg; uint16_t msg_col; int rx, ry, z; bool down; int secs; } tcal_view_t;
 
 static void tcal_cb(void *arg)
 {
@@ -1697,6 +1697,12 @@ static void tcal_cb(void *arg)
     gfx_rtext_center(SCREEN_W / 2, 100, line, OB_TEXT, RFONT_SM);
     gfx_rtext_center(SCREEN_W / 2, 120, "USE A STYLUS OR FINGERNAIL", OB_MUTED, RFONT_SM);
     if (v->msg) gfx_rtext_center(SCREEN_W / 2, 150, v->msg, v->msg_col, RFONT_SM);
+    if (v->step < 4) {
+        char raw[64];
+        snprintf(raw, sizeof(raw), "%s  X %d  Y %d  P %d  //  %ds", v->down ? "PRESSED" : "WAITING",
+                 v->rx, v->ry, v->z, v->secs);
+        gfx_rtext_center(SCREEN_W / 2, 176, raw, v->down ? OB_EMERALD : OB_MUTED, RFONT_SM);
+    }
     if (v->step < 4) {
         gfx_hline(v->tx - 14, v->ty, 29, OB_GOLD);
         gfx_vline(v->tx, v->ty - 14, 29, OB_GOLD);
@@ -1715,26 +1721,38 @@ static void tcal_wait_release(void)
     }
 }
 
-/* Waits up to timeout_ms for a steady press; returns its averaged raw position */
-static bool tcal_wait_press(uint16_t *ox, uint16_t *oy, uint32_t timeout_ms)
+/* Waits up to timeout_ms for a steady press; returns its averaged raw position.
+ * Redraws the cross with live raw readings so a dead or odd panel is easy to spot. */
+static bool tcal_wait_press(tcal_view_t *v, uint16_t *ox, uint16_t *oy, uint32_t timeout_ms)
 {
-    uint32_t t0 = (uint32_t)(esp_timer_get_time() / 1000);
+    uint32_t t0 = (uint32_t)(esp_timer_get_time() / 1000), last_draw = 0;
     uint32_t sx = 0, sy = 0;
-    int n = 0;
-    while ((uint32_t)(esp_timer_get_time() / 1000) - t0 < timeout_ms) {
+    int n = 0, miss = 0;
+    for (;;) {
+        uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+        if (now - t0 >= timeout_ms) return false;
         uint16_t rx, ry;
-        if (input_hal_touch_raw(&rx, &ry)) {
-            if (n >= 3 && (abs((int)rx - (int)(sx / n)) > 250 || abs((int)ry - (int)(sy / n)) > 250)) {
-                sx = sy = 0; n = 0;       /* finger slid: start over */
+        bool down = input_hal_touch_raw(&rx, &ry);
+        if (down) {
+            miss = 0;
+            if (n >= 3 && (abs((int)rx - (int)(sx / n)) > 300 || abs((int)ry - (int)(sy / n)) > 300)) {
+                sx = sy = 0; n = 0;       /* stylus slid: start over */
             }
             sx += rx; sy += ry; n++;
-            if (n >= 12) { *ox = (uint16_t)(sx / n); *oy = (uint16_t)(sy / n); return true; }
-        } else {
+            v->rx = rx; v->ry = ry;
+            if (n >= 6) { *ox = (uint16_t)(sx / n); *oy = (uint16_t)(sy / n); return true; }
+        } else if (++miss >= 4) {         /* a few dropped reads are normal on resistive panels */
             sx = sy = 0; n = 0;
+        }
+        v->down = down;
+        v->z = input_hal_touch_last_z();
+        if (now - last_draw >= 120) {
+            v->secs = (int)((timeout_ms - (now - t0)) / 1000);
+            gfx_render_frame(tcal_cb, v);
+            last_draw = now;
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    return false;
 }
 
 bool obsidia_ui_touch_calibrate(bool force)
@@ -1755,10 +1773,9 @@ bool obsidia_ui_touch_calibrate(bool force)
         int got = 0;
         tcal_wait_release();
         for (; got < 4; got++) {
-            tcal_view_t v = { got, tx[got], ty[got], msg, col };
-            gfx_render_frame(tcal_cb, &v);
-            /* 30 s for the first cross (so a board left alone still boots), 15 s after */
-            if (!tcal_wait_press(&rx[got], &ry[got], got == 0 ? 30000 : 15000)) break;
+            tcal_view_t v = { got, tx[got], ty[got], msg, col, 0, 0, 0, false, 0 };
+            /* 30 s for the first cross (so a board left alone still boots), 20 s after */
+            if (!tcal_wait_press(&v, &rx[got], &ry[got], got == 0 ? 30000 : 20000)) break;
             tcal_wait_release();
         }
         if (got < 4) return false;                    /* timed out: keep what we had */
@@ -1780,7 +1797,7 @@ bool obsidia_ui_touch_calibrate(bool force)
             continue;
         }
         input_hal_touch_set_cal((int16_t)xa, (int16_t)xb, (int16_t)ya, (int16_t)yb, swap);
-        tcal_view_t v = { 4, 0, 0, "TOUCH IS READY", OB_EMERALD };
+        tcal_view_t v = { 4, 0, 0, "TOUCH IS READY", OB_EMERALD, 0, 0, 0, false, 0 };
         gfx_render_frame(tcal_cb, &v);
         vTaskDelay(pdMS_TO_TICKS(700));
         return true;

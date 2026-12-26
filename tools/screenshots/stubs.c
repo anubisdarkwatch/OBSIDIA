@@ -30,3 +30,4 @@ bool input_hal_touch_raw(uint16_t *rx, uint16_t *ry){ (void)rx; (void)ry; return
 bool input_hal_touch_calibrated(void){ return true; }
 void input_hal_touch_set_cal(int16_t xa, int16_t xb, int16_t ya, int16_t yb, bool swap){ (void)xa;(void)xb;(void)ya;(void)yb;(void)swap; }
 int gpio_get_level(int pin){ (void)pin; return 1; }
+uint16_t input_hal_touch_last_z(void){ return 0; }

@@ -42,5 +42,6 @@ void *input_hal_get_i2c_bus(void);
 #define TOUCH_CAL_MARGIN 30
 bool input_hal_has_resistive_touch(void);
 bool input_hal_touch_raw(uint16_t *rx, uint16_t *ry);
+uint16_t input_hal_touch_last_z(void);   /* last pressure reading, for diagnostics */
 bool input_hal_touch_calibrated(void);
 void input_hal_touch_set_cal(int16_t xa, int16_t xb, int16_t ya, int16_t yb, bool swap);

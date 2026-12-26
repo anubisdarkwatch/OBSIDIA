@@ -78,7 +78,9 @@ static uint16_t xpt_xfer(uint8_t cmd)
         esp_rom_delay_us(1);
         gpio_set_level(PIN_TOUCH_CLK, 0);
     }
-    for (int i = 11; i >= 0; i--) {
+    /* 16 clocks: one busy (null) bit, 12 data bits MSB first, 3 trailing zeros.
+     * Reading only 12 clocks here used to drop the LSB and halve every value. */
+    for (int i = 15; i >= 0; i--) {
         gpio_set_level(PIN_TOUCH_CLK, 1);
         esp_rom_delay_us(1);
         if (gpio_get_level(PIN_TOUCH_MISO)) val |= (1U << i);
@@ -86,7 +88,7 @@ static uint16_t xpt_xfer(uint8_t cmd)
         esp_rom_delay_us(1);
     }
     gpio_set_level(PIN_TOUCH_CS, 1);
-    return val;
+    return (uint16_t)((val >> 3) & 0x0FFF);
 }
 #elif BOARD_TOUCH_TYPE == TOUCH_XPT2046 && TOUCH_SHARES_LCD_SPI
 static uint16_t xpt_xfer(uint8_t cmd)
@@ -117,20 +119,25 @@ static void cfg_input_pin(int pin)
 
 bool input_hal_has_resistive_touch(void) { return BOARD_TOUCH_TYPE == TOUCH_XPT2046; }
 
+static uint16_t s_last_z = 0;
+uint16_t input_hal_touch_last_z(void) { return s_last_z; }
+
 bool input_hal_touch_raw(uint16_t *rx, uint16_t *ry)
 {
 #if BOARD_TOUCH_TYPE == TOUCH_XPT2046
     bool irq = (PIN_TOUCH_IRQ < 0) || (gpio_get_level(PIN_TOUCH_IRQ) == 0);
-    if (!irq || xpt_xfer(0xB0) <= 220) return false;
+    s_last_z = xpt_xfer(0xB0);                   /* Z1: rises with pressure */
+    if (!irq && s_last_z < 300) return false;    /* IRQ low, or clear pressure, counts */
+    if (s_last_z < 40) return false;
     uint32_t sx = 0, sy = 0;
     int n = 0;
     for (int i = 0; i < 6; i++) {
         uint16_t x = xpt_xfer(0xD0), y = xpt_xfer(0x90);
-        if (i < 2) continue;                       /* first reads settle the ADC */
-        if (x < 100 || x > 4000 || y < 100 || y > 4000) continue;
+        if (i == 0) continue;                    /* first pair settles the ADC */
+        if (x < 40 || x > 4060 || y < 40 || y > 4060) continue;
         sx += x; sy += y; n++;
     }
-    if (n < 3 || xpt_xfer(0xB0) <= 220) return false;   /* lifted mid-read */
+    if (n < 2) return false;
     *rx = (uint16_t)(sx / n);
     *ry = (uint16_t)(sy / n);
     return true;
