@@ -67,7 +67,8 @@ def main():
         exe = tmp / "shot"
         subprocess.run(["gcc", "-O1", "-w", "-I", str(HERE / "stub"), "-I", str(MAIN),
                         str(HERE / "main.c"), str(HERE / "stubs.c"), str(tmp / "freq_helpers.c"),
-                        str(tmp / "gfx_host.c"), str(MAIN / "obsidia_ui.c"), "-lm", "-o", str(exe)],
+                        str(tmp / "gfx_host.c"), str(MAIN / "obsidia_ui.c"),
+                        str(MAIN / "oui_makers.c"), str(MAIN / "rf_decode.c"), "-lm", "-o", str(exe)],
                        check=True)
         subprocess.run([str(exe)], check=True, env={**os.environ, "OUT": str(tmp)})
         for ppm in sorted(tmp.glob("*.ppm")):

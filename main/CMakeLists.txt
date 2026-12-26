@@ -16,6 +16,8 @@ idf_component_register(
         "ble_observer.c"
         "lora_mesh.c"
         "obsidia_crypto.c"
+        "rf_decode.c"
+        "oui_makers.c"
         "obsidia_ui.c"
         "scales_ui.c"
         "sd_store.c"

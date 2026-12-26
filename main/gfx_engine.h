@@ -72,6 +72,11 @@ void gfx_grad_v(int x, int y, int w, int h, uint16_t top_col, uint16_t bot_col);
 void gfx_grad_h(int x, int y, int w, int h, uint16_t left_col, uint16_t right_col);
 void gfx_round_rect(int x, int y, int w, int h, int r, uint16_t col);
 void gfx_fill_round_rect(int x, int y, int w, int h, int r, uint16_t col);
+/* Anti-aliased rounded shapes (smooth corners) */
+void gfx_fill_round_rect_aa(int x, int y, int w, int h, int r, uint16_t col, uint8_t alpha);
+void gfx_round_rect_aa(int x, int y, int w, int h, int r, uint16_t col);
+/* Rounded HUD brackets: the four corner arcs plus `len` px of each edge, `t` px thick */
+void gfx_round_corners_aa(int x, int y, int w, int h, int r, int len, int t, uint16_t col);
 void gfx_glass_card(int x, int y, int w, int h, uint16_t accent_col, bool active);
 void gfx_line(int x0, int y0, int x1, int y1, uint16_t col);
 void gfx_thick_line(int x0, int y0, int x1, int y1, uint16_t col);
