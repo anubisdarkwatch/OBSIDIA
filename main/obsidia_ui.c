@@ -4,6 +4,7 @@
 #include "obsidia_assets.h"
 #include "scales_cfg.h"
 #include "sd_store.h"
+#include "oui_makers.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -186,36 +187,33 @@ static void draw_hieroglyph_rain(uint32_t now_ms, uint16_t accent, bool subtle)
     }
 }
 
-/* Sharp cyber-hacker HUD box with glowing corner brackets (translucent obsidian glass) */
-static void draw_cyber_box(int x, int y, int w, int h, uint16_t fill, uint16_t bdr, uint16_t bracket_col, int clen)
+/* Rounded corner radius for a card of this height */
+static int card_r(int h) { return h >= 30 ? 10 : h / 2; }
+
+/* Rounded filled shape (bars, buttons, badges, stripes): soft corners everywhere */
+static void ob_fill(int x, int y, int w, int h, uint16_t col)
 {
-    if (fill == OB_SURF) {
-        gfx_fill_rect_a(x, y, w, h, fill, 198);
-    } else if (fill == OB_SURF2) {
-        gfx_fill_rect_a(x, y, w, h, fill, 224);
-    } else {
-        gfx_fill_rect(x, y, w, h, fill);
-    }
-    gfx_rect(x, y, w, h, bdr);
-    if (clen > 0) {
-        /* 4 sharp glowing HUD corner brackets */
-        gfx_hline(x, y, clen, bracket_col);
-        gfx_vline(x, y, clen, bracket_col);
-        gfx_hline(x, y + 1, clen - 2, bracket_col);
-
-        gfx_hline(x + w - clen, y, clen, bracket_col);
-        gfx_vline(x + w - 1, y, clen, bracket_col);
-        gfx_hline(x + w - clen + 2, y + 1, clen - 2, bracket_col);
-
-        gfx_hline(x, y + h - 1, clen, bracket_col);
-        gfx_vline(x, y + h - clen, clen, bracket_col);
-
-        gfx_hline(x + w - clen, y + h - 1, clen, bracket_col);
-        gfx_vline(x + w - 1, y + h - clen, clen, bracket_col);
-    }
+    int r = (w < h ? w : h) / 2;
+    if (r > 7) r = 7;
+    gfx_fill_round_rect_aa(x, y, w, h, r, col, 255);
+}
+static void ob_rect(int x, int y, int w, int h, uint16_t col)
+{
+    gfx_round_rect_aa(x, y, w, h, card_r(h), col);
 }
 
-/* Sharp segmented LED bar meter */
+/* Rounded glass HUD card: translucent obsidian fill, hairline border, and the
+ * accent colour on curved corner brackets */
+static void draw_cyber_box(int x, int y, int w, int h, uint16_t fill, uint16_t bdr, uint16_t bracket_col, int clen)
+{
+    int r = card_r(h);
+    uint8_t a = (fill == OB_SURF) ? 198 : (fill == OB_SURF2) ? 224 : 255;
+    gfx_fill_round_rect_aa(x, y, w, h, r, fill, a);
+    gfx_round_rect_aa(x, y, w, h, r, bdr);
+    if (clen > 0 && bracket_col != bdr) gfx_round_corners_aa(x, y, w, h, r, clen, h >= 30 ? 2 : 1, bracket_col);
+}
+
+/* Rounded segmented LED meter */
 static void draw_led_bar(int x, int y, int w, int h, int pct, uint16_t col)
 {
     int segs = 10;
@@ -225,7 +223,7 @@ static void draw_led_bar(int x, int y, int w, int h, int pct, uint16_t col)
     for (int i = 0; i < segs; i++) {
         int sx = x + i * (sw + 2);
         uint16_t sc = (i < lit) ? col : OB_BDR_DIM;
-        gfx_fill_rect(sx, y, sw, h, sc);
+        gfx_fill_round_rect_aa(sx, y, sw, h, 2, sc, 255);
     }
 }
 
@@ -277,8 +275,8 @@ static void draw_top_bar(const rf_state_t *rf, const lora_state_t *lr,
         }
     } else {
         /* Crisp live status pulse bar on right */
-        gfx_fill_rect(SCREEN_W - 18, 8, 10, 10, accent);
-        gfx_rect(SCREEN_W - 20, 6, 14, 14, OB_CRIMSON);
+        gfx_fill_round_rect_aa(SCREEN_W - 19, 7, 12, 12, 6, accent, 255);
+        gfx_round_rect_aa(SCREEN_W - 21, 5, 16, 16, 8, OB_CRIMSON);
     }
 }
 
@@ -290,9 +288,9 @@ static void draw_page_dots(int count, int active, uint16_t accent)
     for (int i = 0; i < count; i++) {
         int cx = sx + i * sp;
         if (i == active) {
-            gfx_fill_rect(cx - 8, y - 2, 16, 4, accent);
+            ob_fill(cx - 8, y - 2, 16, 4, accent);
         } else {
-            gfx_fill_rect(cx - 4, y - 1, 8, 2, OB_DIM);
+            ob_fill(cx - 4, y - 1, 8, 2, OB_DIM);
         }
     }
 }
@@ -316,14 +314,14 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
     int cx = 20, cy = 34, cw = SCREEN_W - 40, ch = 182;
     draw_cyber_box(cx, cy, cw, ch, OB_SURF, gfx_blend(OB_BDR, acc, 140), acc, 14);
     /* Top glowing neon accent strip */
-    gfx_fill_rect(cx + 18, cy, cw - 36, 3, acc);
+    ob_fill(cx + 18, cy, cw - 36, 3, acc);
     /* Subtle brand crimson accent ticks on left/right edges */
     gfx_vline(cx, cy + 28, 24, OB_CRIMSON);
     gfx_vline(cx + cw - 1, cy + 28, 24, OB_CRIMSON);
 
     const obsidia_sprite_t *spr = &spr_icon_blue;
     const char *sub = "ANTI-SURVEILLANCE // DEFENSE";
-    const char *cta = "[ OPEN BLUE TEAM ]";
+    const char *cta = "OPEN BLUE TEAM";
     char v0[14] = "0", v1[14] = "0", v2[14] = "LIVE";
     char l0[14] = "ALERTS", l1[14] = "BLE", l2[14] = "IDS";
     uint16_t c0 = OB_CRIMSON, c1 = OB_CYAN, c2 = OB_EMERALD;
@@ -331,7 +329,7 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
     if (s_pil == PIL_BLUE) {
         spr = &spr_icon_blue;
         sub = "ANTI-SURVEILLANCE // DEFENSE";
-        cta = "[ OPEN BLUE TEAM ]";
+        cta = "OPEN BLUE TEAM";
         int alerts = (rf ? (rf->ble_trackers + rf->twin_anom + (rf->deauth_pps > 0 ? 1 : 0)) : 0);
         snprintf(v0, sizeof(v0), "%d", alerts);
         snprintf(v1, sizeof(v1), "%u", (unsigned)(rf ? rf->ble_total : 0));
@@ -341,7 +339,7 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
     } else if (s_pil == PIL_RED) {
         spr = &spr_icon_red;
         sub = "RECON // AUDIT // PROBES";
-        cta = "[ OPEN RED TEAM ]";
+        cta = "OPEN RED TEAM";
         snprintf(v0, sizeof(v0), "%u", (unsigned)(rf ? (rf->ap_2g + rf->ap_5g) : 0));
         snprintf(v1, sizeof(v1), "%u", (unsigned)(rf ? rf->ap_open : 0));
         snprintf(v2, sizeof(v2), "%u", (unsigned)(rf ? rf->probe_count : 0));
@@ -350,7 +348,7 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
     } else if (s_pil == PIL_AUDIO) {
         spr = &spr_icon_music;
         sub = "BPM // KEY // LIVE BOOTH";
-        cta = "[ OPEN DJ DECK ]";
+        cta = "OPEN DJ DECK";
         if (fq && fq->bpm_x10 >= 200) snprintf(v0, sizeof(v0), "%u.%u", fq->bpm_x10 / 10, fq->bpm_x10 % 10);
         else snprintf(v0, sizeof(v0), "--.-");
         snprintf(v1, sizeof(v1), "%s", fq ? freq_camelot_code(fq->camelot_idx) : "--");
@@ -360,7 +358,7 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
     } else if (s_pil == PIL_LORA) {
         spr = &spr_icon_lora;
         sub = "MESHTASTIC // MESHCORE";
-        cta = "[ OPEN LORA MESH ]";
+        cta = "OPEN LORA MESH";
         static const char *MODE_SHORT[] = { "BOTH", "MT", "MC", "OFF" };
         snprintf(v0, sizeof(v0), "%s", lr ? MODE_SHORT[lr->mode < LORA_MODE_COUNT ? lr->mode : 3] : "OFF");
         snprintf(v1, sizeof(v1), "%u", (unsigned)(lr ? (lr->freq_khz / 1000) : 915));
@@ -372,7 +370,7 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
         /* BIG 64x64 faceted DJ-Anubis brand logo on System card! */
         spr = &spr_icon_anubis_lg;
         sub = "WEB DECK // DISPLAY // SD";
-        cta = "[ OPEN SYSTEM ]";
+        cta = "OPEN SYSTEM";
         snprintf(v0, sizeof(v0), "%s", (rf && rf->ap_running) ? "ON" : "OFF");
         snprintf(v1, sizeof(v1), "%u%%", (unsigned)g_cfg.brightness);
         snprintf(v2, sizeof(v2), "%s", (rf && rf->sd_mounted) ? "OK" : "NONE");
@@ -405,8 +403,8 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
     }
 
     /* High-pop solid neon CTA bar */
-    gfx_fill_rect(cx + 12, cy + ch - 38, cw - 24, 28, acc);
-    gfx_rect(cx + 10, cy + ch - 40, cw - 20, 32, OB_CRIMSON);
+    ob_fill(cx + 12, cy + ch - 38, cw - 24, 28, acc);
+    ob_rect(cx + 10, cy + ch - 40, cw - 20, 32, OB_CRIMSON);
     gfx_rtext_center(SCREEN_W / 2, cy + ch - 31, cta, OB_BG, RFONT_MD);
 
     draw_page_dots(PIL_COUNT, s_pil, acc);
@@ -464,7 +462,7 @@ static void draw_tool_carousel(const rf_state_t *rf, const lora_state_t *lr)
 
     int cx = 20, cy = 34, cw = SCREEN_W - 40, ch = 182;
     draw_cyber_box(cx, cy, cw, ch, OB_SURF, gfx_blend(OB_BDR, acc, 140), acc, 14);
-    gfx_fill_rect(cx + 18, cy, cw - 36, 3, acc);
+    ob_fill(cx + 18, cy, cw - 36, 3, acc);
 
     const char *tname = "", *tdesc = "";
     get_tool_meta(s_pil, s_tool, &tname, &tdesc);
@@ -486,9 +484,9 @@ static void draw_tool_carousel(const rf_state_t *rf, const lora_state_t *lr)
     gfx_hline(cx + 14, cy + 116, cw - 28, OB_BDR);
 
     /* Vivid launch bar */
-    gfx_fill_rect(cx + 14, cy + ch - 40, cw - 28, 28, acc);
-    gfx_rect(cx + 12, cy + ch - 42, cw - 24, 32, OB_CRIMSON);
-    gfx_rtext_center(SCREEN_W / 2, cy + ch - 33, "[ EXECUTE MODULE ]", OB_BG, RFONT_MD);
+    ob_fill(cx + 14, cy + ch - 40, cw - 28, 28, acc);
+    ob_rect(cx + 12, cy + ch - 42, cw - 24, 32, OB_CRIMSON);
+    gfx_rtext_center(SCREEN_W / 2, cy + ch - 33, "EXECUTE MODULE", OB_BG, RFONT_MD);
 
     draw_page_dots(n, s_tool, acc);
 }
@@ -509,11 +507,11 @@ static int clamp_scroll(int total, int visible)
 static void draw_scrollbar(int x, int y, int h, int total, int visible, int off, uint16_t col)
 {
     if (total <= visible) return;
-    gfx_fill_rect(x, y, 3, h, OB_BDR_DIM);
+    ob_fill(x, y, 3, h, OB_BDR_DIM);
     int th = (h * visible) / total;
     if (th < 10) th = 10;
     int ty = y + ((h - th) * off) / (total - visible);
-    gfx_fill_rect(x, ty, 3, th, col);
+    ob_fill(x, ty, 3, th, col);
 }
 
 static void fmt_age(char *out, size_t n, uint32_t sec)
@@ -565,30 +563,60 @@ static void ble_tag(const rf_ble_t *b, const char **tag, uint16_t *col)
 {
     *col = OB_CYAN; *tag = "BLE";
     switch (b->kind) {
-    case BLE_AIRTAG:       *col = OB_CRIMSON; *tag = b->is_shadow ? "SHADOW" : "AIRTAG"; break;
-    case BLE_FLOCK:        *col = OB_AMBER;   *tag = "FLOCK LPR"; break;
+    case BLE_AIRTAG:       *col = OB_CRIMSON; *tag = b->is_shadow ? "SHADOW" : b->away ? "AWAY TAG" : "FIND MY"; break;
+    case BLE_FLOCK:        *col = OB_AMBER;   *tag = b->via ? "FLOCK WIFI" : "FLOCK LPR"; break;
+    case BLE_CAM_MAYBE:    *col = OB_GOLD;    *tag = "MAYBE CAM"; break;
     case BLE_AXON:         *col = OB_CYAN;    *tag = "AXON CAM"; break;
     case BLE_META_GLASSES: *col = OB_VIOLET;  *tag = "META RB"; break;
     case BLE_DRONE_RID:    *col = OB_EMERALD; *tag = "DRONE RID"; break;
     case BLE_FLIPPER:      *col = OB_VIOLET;  *tag = "FLIPPER"; break;
     case BLE_SMARTTAG:
     case BLE_TILE:
-    case BLE_FMDN:         *col = b->is_shadow ? OB_CRIMSON : OB_AMBER; *tag = b->is_shadow ? "SHADOW" : "TRACKER"; break;
+    case BLE_FMDN:
+    case BLE_TAG_OTHER:    *col = b->is_shadow ? OB_CRIMSON : OB_AMBER;
+                           *tag = b->is_shadow ? "SHADOW" : b->away ? "AWAY TAG" : "TRACKER"; break;
     default: break;
     }
 }
 
-static void draw_ble_row(int y, const rf_ble_t *b)
+/* Maker name for a public address, else NULL */
+static const char *ble_maker(const rf_ble_t *b)
+{
+    if (b->rand_addr) return NULL;
+    return b->via ? oui_maker_radio(b->mac) : oui_maker(b->mac);
+}
+
+/* ---- Signal Finder targets: the rows a list screen shows (filled while drawing) ---- */
+typedef struct { uint8_t mac[6]; bool is_ap; uint8_t ch; char label[33]; } find_row_t;
+#define FIND_ROWS 6
+static find_row_t s_rows[FIND_ROWS];
+static int s_rows_n = 0, s_rows_y0 = 0, s_rows_h = 0;
+
+static void rows_reset(int y0, int h) { s_rows_n = 0; s_rows_y0 = y0; s_rows_h = h; }
+static void rows_add(const uint8_t *mac, bool is_ap, uint8_t ch, const char *label)
+{
+    if (s_rows_n >= FIND_ROWS) return;
+    find_row_t *r = &s_rows[s_rows_n++];
+    memcpy(r->mac, mac, 6);
+    r->is_ap = is_ap;
+    r->ch = ch;
+    snprintf(r->label, sizeof(r->label), "%s", label && label[0] ? label : "TARGET");
+}
+
+static void draw_ble_row(int y, const rf_ble_t *b, bool sel)
 {
     const char *tag; uint16_t col;
     ble_tag(b, &tag, &col);
-    draw_cyber_box(8, y, SCREEN_W - 20, 40, OB_SURF, OB_BDR_DIM, col, 6);
-    gfx_fill_rect(8, y + 4, 3, 32, col);
+    draw_cyber_box(8, y, SCREEN_W - 20, 40, OB_SURF, sel ? OB_MUTED : OB_BDR_DIM, col, 6);
+    ob_fill(8, y + 4, 3, 32, col);
     gfx_rtext(18, y + 4, b->label[0] ? b->label : "BLE TARGET", OB_TEXT, RFONT_MD);
-    char mstr[40];
-    snprintf(mstr, sizeof(mstr), "[%s] %02X:%02X:%02X  x%lu", tag, b->mac[3], b->mac[4], b->mac[5],
-             (unsigned long)b->seen);
-    gfx_rtext(18, y + 23, mstr, col, RFONT_SM);
+    char who[24], mstr[56], fitted[56];
+    const char *mk = ble_maker(b);
+    if (mk) snprintf(who, sizeof(who), "%s", mk);
+    else snprintf(who, sizeof(who), "%02X:%02X:%02X", b->mac[3], b->mac[4], b->mac[5]);
+    snprintf(mstr, sizeof(mstr), "[%s] %s  x%lu", tag, who, (unsigned long)b->seen);
+    fit_text(fitted, sizeof(fitted), mstr, SCREEN_W - 140, RFONT_SM);
+    gfx_rtext(18, y + 23, fitted, col, RFONT_SM);
     char rbuf[16];
     snprintf(rbuf, sizeof(rbuf), "%d dBm", (int)b->rssi);
     gfx_rtext_right(SCREEN_W - 20, y + 5, rbuf, col, RFONT_SM);
@@ -596,6 +624,7 @@ static void draw_ble_row(int y, const rf_ble_t *b)
     if (pct < 12) pct = 12;
     if (pct > 100) pct = 100;
     draw_led_bar(SCREEN_W - 108, y + 23, 88, 9, pct, col);
+    rows_add(b->mac, b->via != 0, 0, b->label);
 }
 
 /* =========================================================================
@@ -608,9 +637,9 @@ static void draw_surveillance(const rf_state_t *rf, const lora_state_t *lr)
     int alerts = rf ? (rf->ble_trackers + rf->ble_drones) : 0;
     uint16_t bcol = (alerts > 0) ? OB_CRIMSON : OB_CYAN;
     draw_cyber_box(8, 31, SCREEN_W - 16, 24, OB_SURF2, bcol, bcol, 6);
-    gfx_fill_rect(16, 38, 8, 10, bcol);
-    char banner[48];
-    snprintf(banner, sizeof(banner), "WATCHLIST: %d  //  BLE LIVE: %u",
+    ob_fill(16, 38, 8, 10, bcol);
+    char banner[64];
+    snprintf(banner, sizeof(banner), "WATCHLIST: %d  //  LIVE: %u  //  OK = FIND",
              alerts, (unsigned)(rf ? rf->ble_total : 0));
     gfx_rtext(30, 37, banner, OB_TEXT, RFONT_SM);
 
@@ -618,7 +647,8 @@ static void draw_surveillance(const rf_state_t *rf, const lora_state_t *lr)
     int n = sorted_ble(rf, idx, -1);
     const int vis = 4;
     int off = clamp_scroll(n, vis);
-    for (int r = 0; r < vis && off + r < n; r++) draw_ble_row(60 + r * 44, &rf->ble[idx[off + r]]);
+    rows_reset(60, 44);
+    for (int r = 0; r < vis && off + r < n; r++) draw_ble_row(60 + r * 44, &rf->ble[idx[off + r]], r == 0);
     draw_scrollbar(SCREEN_W - 8, 60, 172, n, vis, off, OB_CYAN);
 
     if (n == 0) {
@@ -628,49 +658,131 @@ static void draw_surveillance(const rf_state_t *rf, const lora_state_t *lr)
     }
 }
 
+/* Great-circle distance (m) and initial bearing (deg) */
+static double geo_dist(double la1, double lo1, double la2, double lo2)
+{
+    const double r = 0.017453292519943295;
+    double a = sin((la2 - la1) * r / 2), b = sin((lo2 - lo1) * r / 2);
+    double h = a * a + cos(la1 * r) * cos(la2 * r) * b * b;
+    return 12742000.0 * asin(sqrt(h < 1 ? h : 1));
+}
+static const char *geo_compass(double la1, double lo1, double la2, double lo2)
+{
+    const double r = 0.017453292519943295;
+    double y = sin((lo2 - lo1) * r) * cos(la2 * r);
+    double x = cos(la1 * r) * sin(la2 * r) - sin(la1 * r) * cos(la2 * r) * cos((lo2 - lo1) * r);
+    double d = atan2(y, x) / r;
+    if (d < 0) d += 360;
+    static const char *names[] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+    return names[(int)(d / 45 + 0.5) & 7];
+}
+
+static int drone_priority(const rd_drone_t *d) { return d->rssi + 128 + (d->emergency ? 1000 : 0) + (d->airborne ? 200 : 0); }
+
+static int sorted_drones(const rf_state_t *rf, int idx[RF_MAX_DRONES])
+{
+    int n = 0;
+    if (!rf) return 0;
+    for (int i = 0; i < RF_MAX_DRONES; i++) {
+        if (!rf->drones[i].last_ms) continue;
+        int p = drone_priority(&rf->drones[i]);
+        int j = n++;
+        while (j > 0 && drone_priority(&rf->drones[idx[j - 1]]) < p) { idx[j] = idx[j - 1]; j--; }
+        idx[j] = i;
+    }
+    return n;
+}
+
+static void draw_drone_card(int y, const rd_drone_t *d, bool sel)
+{
+    uint16_t col = d->emergency ? OB_CRIMSON : d->faulty ? OB_AMBER : OB_EMERALD;
+    draw_cyber_box(8, y, SCREEN_W - 20, 56, d->emergency ? OB_SURF2 : OB_SURF, sel ? OB_MUTED : OB_BDR_DIM, col, 6);
+    ob_fill(8, y + 4, 3, 48, col);
+
+    char title[40], fitted[64];
+    if (d->id[0]) snprintf(title, sizeof(title), "%s", d->id);
+    else snprintf(title, sizeof(title), "DRONE %02X:%02X:%02X", d->mac[3], d->mac[4], d->mac[5]);
+    fit_text(fitted, sizeof(fitted), title, SCREEN_W - 120, RFONT_MD);
+    gfx_rtext(18, y + 4, fitted, OB_TEXT, RFONT_MD);
+
+    const char *st = d->emergency ? "EMERGENCY" : d->faulty ? "RID FAULT" : d->airborne ? "AIRBORNE" : "GROUND";
+    int bw = gfx_rtext_w(st, RFONT_SM) + 12;
+    draw_cyber_box(SCREEN_W - 20 - bw - 6, y + 5, bw, 17, d->emergency ? OB_CRIMSON : OB_INSET, col, col, 3);
+    gfx_rtext_center(SCREEN_W - 26 - bw / 2, y + 7, st, d->emergency ? OB_BG : col, RFONT_SM);
+
+    char l2[80], a1[14], a2[14], sp[14];
+    if (isnan(d->alt)) snprintf(a1, sizeof(a1), "--"); else snprintf(a1, sizeof(a1), "%dm", (int)lroundf(d->alt));
+    if (isnan(d->height)) snprintf(a2, sizeof(a2), "--"); else snprintf(a2, sizeof(a2), "%dm", (int)lroundf(d->height));
+    if (isnan(d->speed)) snprintf(sp, sizeof(sp), "--"); else snprintf(sp, sizeof(sp), "%.1fm/s", (double)d->speed);
+    snprintf(l2, sizeof(l2), "ALT %s  //  HGT %s  //  %s  //  %ddBm", a1, a2, sp, (int)d->rssi);
+    fit_text(fitted, sizeof(fitted), l2, SCREEN_W - 40, RFONT_SM);
+    gfx_rtext(18, y + 23, fitted, OB_MUTED, RFONT_SM);
+
+    char l3[80];
+    if (d->located && d->pilot) {
+        double m = geo_dist(d->lat, d->lon, d->pilot_lat, d->pilot_lon);
+        const char *dir = geo_compass(d->lat, d->lon, d->pilot_lat, d->pilot_lon);
+        if (m >= 1000) snprintf(l3, sizeof(l3), "PILOT %.1fkm %s", m / 1000.0, dir);
+        else snprintf(l3, sizeof(l3), "PILOT %dm %s", (int)m, dir);
+    } else if (d->located) {
+        snprintf(l3, sizeof(l3), "%.5f, %.5f", d->lat, d->lon);
+    } else {
+        snprintf(l3, sizeof(l3), "NO POSITION YET");
+    }
+    if (d->text[0]) {
+        size_t k = strlen(l3);
+        snprintf(l3 + k, sizeof(l3) - k, "  //  \"%s\"", d->text);
+    }
+    fit_text(fitted, sizeof(fitted), l3, SCREEN_W - 40, RFONT_SM);
+    gfx_rtext(18, y + 38, fitted, d->emergency ? OB_RED_GLOW : col, RFONT_SM);
+    rows_add(d->mac, d->via != 0, 0, d->id[0] ? d->id : "DRONE");
+}
+
 static void draw_drone_rf(const rf_state_t *rf, const lora_state_t *lr)
 {
     draw_top_bar(rf, lr, "DRONE // RF", true, OB_CYAN);
 
-    int drones = rf ? rf->ble_drones : 0;
+    int idx[RF_MAX_DRONES];
+    int n = sorted_drones(rf, idx);
     bool jam = rf && rf->jam_channels >= 6;
-    uint16_t hc = jam ? OB_CRIMSON : (drones > 0 ? OB_EMERALD : OB_CYAN);
+    bool emg = n > 0 && rf->drones[idx[0]].emergency;
+    uint16_t hc = (jam || emg) ? OB_CRIMSON : (n > 0 ? OB_EMERALD : OB_CYAN);
     draw_cyber_box(8, 31, SCREEN_W - 16, 24, OB_SURF2, hc, hc, 6);
     char hdr[56];
     snprintf(hdr, sizeof(hdr), "REMOTE ID: %d  //  RF ACT: %u%%  //  JAM: %u",
-             drones, (unsigned)(rf ? rf->rf_activity : 0), (unsigned)(rf ? rf->jam_channels : 0));
+             n, (unsigned)(rf ? rf->rf_activity : 0), (unsigned)(rf ? rf->jam_channels : 0));
     gfx_rtext_center(SCREEN_W / 2, 37, hdr, OB_TEXT, RFONT_SM);
 
-    int idx[RF_MAX_BLE];
-    int n = sorted_ble(rf, idx, BLE_DRONE_RID);
     const int vis = 2;
     int off = clamp_scroll(n, vis);
-    for (int r = 0; r < vis && off + r < n; r++) draw_ble_row(60 + r * 44, &rf->ble[idx[off + r]]);
-    draw_scrollbar(SCREEN_W - 8, 60, 84, n, vis, off, OB_EMERALD);
+    rows_reset(60, 58);
+    for (int r = 0; r < vis && off + r < n; r++) draw_drone_card(60 + r * 58, &rf->drones[idx[off + r]], r == 0);
+    draw_scrollbar(SCREEN_W - 8, 60, 114, n, vis, off, OB_EMERALD);
     if (n == 0) {
-        draw_cyber_box(8, 60, SCREEN_W - 16, 84, OB_SURF, OB_BDR_DIM, OB_EMERALD, 8);
-        gfx_rtext_center(SCREEN_W / 2, 78, "NO REMOTE ID BROADCASTS", OB_EMERALD, RFONT_MD);
-        gfx_rtext_center(SCREEN_W / 2, 102, "FAA ASTM F3411 BLE BEACONS (0xFFFA)", OB_MUTED, RFONT_SM);
-        gfx_rtext_center(SCREEN_W / 2, 120, "ARE FLAGGED HERE WITH RSSI", OB_MUTED, RFONT_SM);
+        draw_cyber_box(8, 60, SCREEN_W - 16, 114, OB_SURF, OB_BDR_DIM, OB_EMERALD, 8);
+        gfx_rtext_center(SCREEN_W / 2, 84, "NO REMOTE ID BROADCASTS", OB_EMERALD, RFONT_MD);
+        gfx_rtext_center(SCREEN_W / 2, 108, "ASTM F3411 OVER BLUETOOTH + WI-FI", OB_MUTED, RFONT_SM);
+        gfx_rtext_center(SCREEN_W / 2, 126, "SERIAL, HEIGHT, SPEED, PILOT + EMERGENCY", OB_MUTED, RFONT_SM);
     }
 
     /* 2.4 GHz occupancy strip (Wi-Fi energy + 802.15.4 ED on C5 boards) */
-    draw_cyber_box(8, 150, SCREEN_W - 16, 82, OB_SURF, OB_BDR, jam ? OB_CRIMSON : OB_CYAN, 8);
-    gfx_rtext(18, 155, "2.4 GHZ OCCUPANCY", OB_MUTED, RFONT_SM);
+    draw_cyber_box(8, 178, SCREEN_W - 16, 54, OB_SURF, OB_BDR, jam ? OB_CRIMSON : OB_CYAN, 8);
+    gfx_rtext(18, 182, "2.4 GHZ OCCUPANCY", OB_MUTED, RFONT_SM);
     for (int i = 0; i < RF_SPEC_2G_BINS; i++) {
         int val = rf ? rf->spec_2g[i] : 0;
-        int bh = (val * 50) / 100;
+        int bh = (val * 30) / 100;
         if (bh < 3) bh = 3;
-        int bx = 20 + i * 22;
+        int bx = 150 + i * 12;
         uint16_t bc = (val > 70) ? OB_CRIMSON : (val > 40) ? OB_GOLD : OB_CYAN;
-        gfx_fill_rect(bx, 224 - bh, 14, bh, bc);
+        ob_fill(bx, 226 - bh, 8, bh, bc);
     }
 }
 
 static void draw_wifi_ids(const rf_state_t *rf, const lora_state_t *lr)
 {
     draw_top_bar(rf, lr, "WI-FI IDS", true, OB_CYAN);
-    bool alert = rf && (rf->deauth_pps > 0 || rf->twin_anom > 0);
+    bool fake = rf && rf->fake_aps > 0;
+    bool alert = rf && (rf->deauth_pps > 0 || rf->twin_anom > 0 || fake);
     uint16_t col = alert ? OB_CRIMSON : OB_EMERALD;
     draw_cyber_box(8, 32, SCREEN_W - 16, 46, OB_SURF2, col, col, 8);
     gfx_rtext(18, 38, alert ? "!! ATTACK DETECTED !!" : "AIRSPACE NOMINAL", col, RFONT_MD);
@@ -685,15 +797,34 @@ static void draw_wifi_ids(const rf_state_t *rf, const lora_state_t *lr)
     }
     gfx_rtext(18, 58, sub, OB_MUTED, RFONT_SM);
 
-    draw_cyber_box(8, 86, SCREEN_W - 16, 146, OB_SURF, OB_BDR, OB_CYAN, 10);
-    gfx_rtext(18, 94, "2.4GHZ SPECTRUM // CH 01-13", OB_CYAN, RFONT_SM);
+    /* Fake AP watch: one radio answering to many names ("Pineapple" / karma) */
+    uint16_t fc = fake ? OB_CRIMSON : OB_BDR;
+    draw_cyber_box(8, 84, SCREEN_W - 16, 42, fake ? OB_SURF2 : OB_SURF, fc, fake ? OB_CRIMSON : OB_CYAN, 6);
+    rows_reset(84, 42);
+    if (fake) {
+        const rf_fake_t *f = &rf->fakes[0];
+        for (int i = 1; i < RF_MAX_FAKES; i++) if (rf->fakes[i].last_ms > f->last_ms) f = &rf->fakes[i];
+        char l1[48], l2[64], fitted[64];
+        snprintf(l1, sizeof(l1), "FAKE AP: %u NAMES  //  CH%u  //  %ddBm", (unsigned)f->names, (unsigned)f->channel, (int)f->rssi);
+        gfx_rtext(18, 89, l1, OB_RED_GLOW, RFONT_SM);
+        snprintf(l2, sizeof(l2), "%02X:%02X:%02X  \"%s\", \"%s\"...", f->mac[3], f->mac[4], f->mac[5], f->name[0], f->name[1]);
+        fit_text(fitted, sizeof(fitted), l2, SCREEN_W - 40, RFONT_SM);
+        gfx_rtext(18, 106, fitted, OB_TEXT, RFONT_SM);
+        rows_add(f->mac, true, f->channel, f->name[0]);
+    } else {
+        gfx_rtext(18, 89, "FAKE AP WATCH: CLEAR", OB_EMERALD, RFONT_SM);
+        gfx_rtext(18, 106, "FLAGS ONE RADIO USING 3+ NETWORK NAMES", OB_MUTED, RFONT_SM);
+    }
+
+    draw_cyber_box(8, 132, SCREEN_W - 16, 100, OB_SURF, OB_BDR, OB_CYAN, 10);
+    gfx_rtext(18, 137, "2.4GHZ SPECTRUM // CH 01-13", OB_CYAN, RFONT_SM);
     for (int i = 0; i < RF_SPEC_2G_BINS; i++) {
         int val = rf ? rf->spec_2g[i] : 0;
-        int bh = (val * 96) / 100;
+        int bh = (val * 62) / 100;
         if (bh < 5) bh = 5;
         int bx = 20 + i * 22;
         uint16_t bc = (val > 70) ? OB_CRIMSON : (val > 40) ? OB_GOLD : OB_CYAN;
-        gfx_fill_rect(bx, 214 - bh, 14, bh, bc);
+        ob_fill(bx, 214 - bh, 14, bh, bc);
         gfx_hline(bx, 214 - bh, 14, OB_TEXT);
     }
     for (int ch = 1; ch <= 13; ch += 4) {
@@ -714,7 +845,7 @@ static void draw_csi_tripwire(const rf_state_t *rf, const lora_state_t *lr)
     const char *st = breach ? "!! MOTION BREACH !!" : (armed && rf->csi_arm_sec > 0) ? "ARMING..." :
                      armed ? "TRIPWIRE ARMED" : "STANDBY";
     gfx_rtext(18, 43, st, col, RFONT_MD);
-    gfx_fill_rect(SCREEN_W - 90, 38, 74, 26, col);
+    ob_fill(SCREEN_W - 90, 38, 74, 26, col);
     gfx_rtext_center(SCREEN_W - 53, 45, armed ? "DISARM" : "ARM", OB_BG, RFONT_SM);
 
     draw_cyber_box(8, 78, SCREEN_W - 16, 152, OB_SURF, OB_BDR, col, 10);
@@ -756,6 +887,7 @@ static void draw_wifi_recon(const rf_state_t *rf, const lora_state_t *lr)
     int n = sorted_aps(rf, idx);
     const int vis = 5;
     int off = clamp_scroll(n, vis);
+    rows_reset(32, 41);
     for (int r = 0; r < vis && off + r < n; r++) {
         const rf_ap_t *a = &rf->aps[idx[off + r]];
         int y = 32 + r * 41;
@@ -763,15 +895,21 @@ static void draw_wifi_recon(const rf_state_t *rf, const lora_state_t *lr)
         uint16_t gc = (a->auth_lvl <= 1) ? OB_CRIMSON : (a->auth_lvl == 3) ? OB_EMERALD : OB_GOLD;
         if (a->flag_twin) gc = OB_CRIMSON;
         draw_cyber_box(8, y, SCREEN_W - 20, 37, OB_SURF, OB_BDR_DIM, gc, 5);
-        gfx_fill_rect(8, y + 4, 3, 29, gc);
+        ob_fill(8, y + 4, 3, 29, gc);
         char ss[40];
         fit_text(ss, sizeof(ss), a->ssid[0] ? a->ssid : "<hidden>", SCREEN_W - 100, RFONT_MD);
         gfx_rtext(18, y + 4, ss, a->ssid[0] ? OB_TEXT : OB_MUTED, RFONT_MD);
-        char meta[48];
-        snprintf(meta, sizeof(meta), "CH%02u%s // %02X:%02X:%02X // %ddBm%s%s",
-                 (unsigned)a->channel, a->band ? " 5G" : "", a->bssid[3], a->bssid[4], a->bssid[5], (int)a->rssi,
+        char who[24], meta[72], fitted[72];
+        const char *mk = oui_maker_radio(a->bssid);
+        if (mk) snprintf(who, sizeof(who), "%s", mk);
+        else snprintf(who, sizeof(who), "%02X:%02X:%02X", a->bssid[3], a->bssid[4], a->bssid[5]);
+        snprintf(meta, sizeof(meta), "CH%02u%s // %ddBm // %s%s%s",
+                 (unsigned)a->channel, a->band ? " 5G" : "", (int)a->rssi, who,
                  a->is_wifi6 ? " // AX" : "", a->flag_twin ? " // TWIN!" : "");
-        gfx_rtext(18, y + 21, meta, a->flag_twin ? OB_CRIMSON : OB_MUTED, RFONT_SM);
+        fit_text(fitted, sizeof(fitted), meta, SCREEN_W - 96, RFONT_SM);
+        gfx_rtext(18, y + 21, fitted, a->flag_twin ? OB_CRIMSON : OB_MUTED, RFONT_SM);
+        if (r == 0) ob_rect(8, y, SCREEN_W - 20, 37, OB_MUTED);
+        rows_add(a->bssid, true, a->channel, a->ssid[0] ? a->ssid : "<hidden>");
         draw_cyber_box(SCREEN_W - 68, y + 8, 48, 20, OB_INSET, gc, gc, 4);
         gfx_rtext_center(SCREEN_W - 44, y + 12, g, gc, RFONT_SM);
     }
@@ -779,6 +917,115 @@ static void draw_wifi_recon(const rf_state_t *rf, const lora_state_t *lr)
     if (n == 0) {
         gfx_rtext_center(SCREEN_W / 2, 120, "SWEEPING WI-FI CHANNELS...", OB_CRIMSON, RFONT_MD);
     }
+}
+
+/* ---- Signal Finder: walk toward one AP or Bluetooth device ---- */
+#define FIND_HIST 60
+static bool       s_find = false;
+static find_row_t s_find_t;
+static int8_t     s_fh[FIND_HIST];
+static int        s_fh_n = 0;
+static int8_t     s_fbest = -127;
+static uint32_t   s_f_hits = 0;
+
+static void find_open(const find_row_t *r)
+{
+    s_find = true;
+    s_find_t = *r;
+    s_fh_n = 0;
+    s_fbest = -127;
+    s_f_hits = 0;
+    rf_scales_set_focus(r->mac, r->is_ap, r->ch);
+}
+
+static void find_close(void)
+{
+    if (!s_find) return;
+    s_find = false;
+    rf_scales_clear_focus();
+}
+
+/* Called once per frame (not per band): take a new reading when one arrived */
+static void find_sample(const rf_state_t *rf)
+{
+    if (!s_find || !rf || !rf->focus_on || rf->focus_hits == s_f_hits) return;
+    s_f_hits = rf->focus_hits;
+    if (s_fh_n == FIND_HIST) { memmove(s_fh, s_fh + 1, FIND_HIST - 1); s_fh_n--; }
+    s_fh[s_fh_n++] = rf->focus_rssi;
+    if (rf->focus_rssi > s_fbest) s_fbest = rf->focus_rssi;
+}
+
+static int find_avg(int from, int count)
+{
+    int sum = 0, n = 0;
+    for (int i = from; i < from + count && i < s_fh_n; i++) if (i >= 0) { sum += s_fh[i]; n++; }
+    return n ? sum / n : -127;
+}
+
+static void draw_signal_finder(const rf_state_t *rf, const lora_state_t *lr, uint32_t now_ms)
+{
+    uint16_t acc = (s_pil == PIL_RED) ? OB_CRIMSON : OB_CYAN;
+    draw_top_bar(rf, lr, "SIGNAL FINDER", true, acc);
+
+    /* target */
+    draw_cyber_box(8, 32, SCREEN_W - 16, 44, OB_SURF2, acc, acc, 6);
+    char fitted[64], l2[64];
+    fit_text(fitted, sizeof(fitted), s_find_t.label, SCREEN_W - 90, RFONT_MD);
+    gfx_rtext(18, 37, fitted, OB_TEXT, RFONT_MD);
+    const uint8_t *m = s_find_t.mac;
+    const char *mk = s_find_t.is_ap ? oui_maker_radio(m) : oui_maker(m);
+    snprintf(l2, sizeof(l2), "%02X:%02X:%02X:%02X:%02X:%02X%s%s", m[0], m[1], m[2], m[3], m[4], m[5],
+             mk ? "  //  " : "", mk ? mk : "");
+    fit_text(fitted, sizeof(fitted), l2, SCREEN_W - 40, RFONT_SM);
+    gfx_rtext(18, 57, fitted, OB_MUTED, RFONT_SM);
+    char kind[12];
+    if (s_find_t.is_ap && s_find_t.ch) snprintf(kind, sizeof(kind), "CH %u", (unsigned)s_find_t.ch);
+    else snprintf(kind, sizeof(kind), "%s", s_find_t.is_ap ? "WI-FI" : "BLE");
+    gfx_rtext_right(SCREEN_W - 18, 38, kind, acc, RFONT_SM);
+
+    /* gauge */
+    bool live = rf && rf->focus_on && rf->focus_hits > 0 && now_ms - (uint32_t)rf->focus_ms < 6000;
+    int cur = s_fh_n ? s_fh[s_fh_n - 1] : -127;
+    const char *hint = "SEARCHING...";
+    uint16_t hc = OB_MUTED;
+    if (live) {
+        int now_avg = find_avg(s_fh_n - 3, 3), before = find_avg(s_fh_n - 6, 3);
+        if (cur >= -45)                         { hint = "RIGHT HERE";     hc = OB_EMERALD; }
+        else if (s_fh_n >= 6 && now_avg - before >= 3)  { hint = "GETTING WARMER"; hc = OB_GOLD; }
+        else if (s_fh_n >= 6 && before - now_avg >= 3)  { hint = "GETTING COLDER"; hc = OB_CYAN; }
+        else                                    { hint = "HOLD STEADY";    hc = OB_TEXT; }
+    } else if (s_fh_n) {
+        hint = "SIGNAL LOST";
+        hc = OB_AMBER;
+    }
+    char big[16];
+    if (s_fh_n) snprintf(big, sizeof(big), "%d dBm", cur); else snprintf(big, sizeof(big), "-- dBm");
+    gfx_rtext_center(SCREEN_W / 2, 84, big, live ? OB_TEXT : OB_MUTED, RFONT_LG);
+    int pct = s_fh_n ? (cur + 100) * 100 / 65 : 0;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int gx = 20, gw = SCREEN_W - 40, gy = 110;
+    gfx_fill_round_rect_aa(gx, gy, gw, 16, 8, OB_SURF2, 255);
+    gfx_round_rect_aa(gx, gy, gw, 16, 8, OB_BDR);
+    uint16_t gc = gfx_lerp_col(OB_CYAN, OB_EMERALD, (uint8_t)(pct * 255 / 100));
+    if (pct > 0) gfx_fill_round_rect_aa(gx + 2, gy + 2, 12 + (gw - 16) * pct / 100, 12, 6, gc, 255);
+    gfx_rtext_center(SCREEN_W / 2, 131, hint, hc, RFONT_MD);
+
+    /* trace of recent readings, with the best so far */
+    draw_cyber_box(8, 152, SCREEN_W - 16, 80, OB_SURF, OB_BDR, acc, 8);
+    char best[40];
+    if (s_fbest > -127) snprintf(best, sizeof(best), "BEST %d dBm  //  %d READINGS", (int)s_fbest, (int)(rf ? rf->focus_hits : 0));
+    else snprintf(best, sizeof(best), "WAITING FOR THE FIRST READING");
+    gfx_rtext(18, 156, best, OB_MUTED, RFONT_SM);
+    int ty0 = 172, th = 54;
+    #define FY(v) (ty0 + th - ((((v) + 100) < 0 ? 0 : (((v) + 100) > 65 ? 65 : ((v) + 100))) * th) / 65)
+    if (s_fbest > -127) for (int x = 18; x < SCREEN_W - 18; x += 6) gfx_hline(x, FY(s_fbest), 3, OB_GOLD);
+    for (int i = 1; i < s_fh_n; i++) {
+        int x0 = 18 + ((i - 1) * (SCREEN_W - 36)) / (FIND_HIST - 1);
+        int x1 = 18 + (i * (SCREEN_W - 36)) / (FIND_HIST - 1);
+        gfx_thick_line(x0, FY(s_fh[i - 1]), x1, FY(s_fh[i]), acc);
+    }
+    #undef FY
 }
 
 static void draw_probe_osint(const rf_state_t *rf, const lora_state_t *lr)
@@ -792,7 +1039,7 @@ static void draw_probe_osint(const rf_state_t *rf, const lora_state_t *lr)
         const rf_probe_t *pr = &rf->probes[n - 1 - (off + r)];
         int y = 34 + r * 41;
         draw_cyber_box(8, y, SCREEN_W - 20, 37, OB_SURF, OB_BDR_DIM, OB_CRIMSON, 5);
-        gfx_fill_rect(8, y + 4, 3, 29, OB_CRIMSON);
+        ob_fill(8, y + 4, 3, 29, OB_CRIMSON);
         char ss[40];
         fit_text(ss, sizeof(ss), pr->ssid, SCREEN_W - 40, RFONT_MD);
         gfx_rtext(18, y + 4, ss, OB_TEXT, RFONT_MD);
@@ -824,8 +1071,8 @@ static void draw_lab_beacon(const rf_state_t *rf, const lora_state_t *lr)
     else snprintf(tx, sizeof(tx), "STATE: %s  //  TX: %lu", on ? "ACTIVE" : "OFF", (unsigned long)(rf ? rf->beacon_lab_tx : 0));
     gfx_rtext_center(SCREEN_W / 2, 130, tx, (on && ap) ? OB_AMBER : col, RFONT_MD);
 
-    gfx_fill_rect(36, 184, SCREEN_W - 72, 34, on ? OB_CRIMSON : OB_GOLD);
-    gfx_rtext_center(SCREEN_W / 2, 193, on ? "[ STOP LAB BEACON ]" : "[ ARM LAB BEACON ]", OB_BG, RFONT_MD);
+    ob_fill(36, 184, SCREEN_W - 72, 34, on ? OB_CRIMSON : OB_GOLD);
+    gfx_rtext_center(SCREEN_W / 2, 193, on ? "STOP LAB BEACON" : "ARM LAB BEACON", OB_BG, RFONT_MD);
 }
 
 static void draw_dj_trackid(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
@@ -866,9 +1113,9 @@ static void draw_dj_trackid(const rf_state_t *rf, const freq_state_t *fq, const 
         gfx_rtext_center(SCREEN_W / 2, 152, "TO /sdcard/OBSIDIA/clips/", OB_GOLD, RFONT_SM);
     }
 
-    gfx_fill_rect(14, SCREEN_H - 38, SCREEN_W - 28, 30, OB_VIOLET);
-    gfx_rect(12, SCREEN_H - 40, SCREEN_W - 24, 34, OB_CRIMSON);
-    gfx_rtext_center(SCREEN_W / 2, SCREEN_H - 30, "[ 1-TAP TRACK ID + WAV CLIP ]", OB_BG, RFONT_MD);
+    ob_fill(14, SCREEN_H - 38, SCREEN_W - 28, 30, OB_VIOLET);
+    ob_rect(12, SCREEN_H - 40, SCREEN_W - 24, 34, OB_CRIMSON);
+    gfx_rtext_center(SCREEN_W / 2, SCREEN_H - 30, "1-TAP TRACK ID + WAV CLIP", OB_BG, RFONT_MD);
 }
 
 static void draw_dj_deck(const rf_state_t *rf, const freq_state_t *fq, const lora_state_t *lr)
@@ -882,7 +1129,7 @@ static void draw_dj_deck(const rf_state_t *rf, const freq_state_t *fq, const lor
     if (fq && fq->bpm_x10 >= 200) snprintf(bstr, sizeof(bstr), "%u.%u", fq->bpm_x10 / 10, fq->bpm_x10 % 10);
     else snprintf(bstr, sizeof(bstr), "--.-");
     gfx_rtext(18, 62, bstr, hit ? OB_GOLD : OB_TEXT, RFONT_LG);
-    gfx_fill_rect(16, 114, 62, 24, OB_VIOLET);
+    ob_fill(16, 114, 62, 24, OB_VIOLET);
     gfx_rtext_center(47, 120, "TAP", OB_BG, RFONT_SM);
     draw_cyber_box(84, 114, 64, 24, OB_INSET, OB_GOLD, OB_GOLD, 4);
     gfx_rtext_center(116, 120, "1/2|2x", OB_GOLD, RFONT_SM);
@@ -910,7 +1157,7 @@ static void draw_dj_deck(const rf_state_t *rf, const freq_state_t *fq, const lor
         if (bh < 5) bh = 5;
         int bx = 20 + i * 24;
         uint16_t bc = (i % 3 == 0) ? OB_CRIMSON : (i % 3 == 1) ? OB_VIOLET : OB_GOLD;
-        gfx_fill_rect(bx, 220 - bh, 16, bh, bc);
+        ob_fill(bx, 220 - bh, 16, bh, bc);
         gfx_hline(bx, 220 - bh, 16, OB_TEXT);
     }
 }
@@ -961,8 +1208,8 @@ static void draw_dj_scales(const rf_state_t *rf, const freq_state_t *fq, const l
         bool is_r = (pc == root);
         uint16_t fill = is_r ? OB_GOLD : in_s ? OB_VIOLET : rgb565(28, 22, 32);
         int x = kx0 + i * kw;
-        gfx_fill_rect(x + 2, ky0, kw - 4, kh, fill);
-        gfx_rect(x + 2, ky0, kw - 4, kh, is_r ? OB_TEXT : OB_CRIMSON);
+        ob_fill(x + 2, ky0, kw - 4, kh, fill);
+        ob_rect(x + 2, ky0, kw - 4, kh, is_r ? OB_TEXT : OB_CRIMSON);
         gfx_rtext_center(x + kw / 2, ky0 + kh - 18, WHITE_NM[i], (is_r || in_s) ? OB_BG : OB_MUTED, RFONT_SM);
     }
     for (int i = 0; i < 6; i++) {
@@ -972,8 +1219,8 @@ static void draw_dj_scales(const rf_state_t *rf, const freq_state_t *fq, const l
         bool is_r = (pc == root);
         uint16_t fill = is_r ? OB_GOLD : in_s ? OB_CRIMSON : OB_BG;
         int x = kx0 + (i + 1) * kw - 12;
-        gfx_fill_rect(x, ky0, 24, 50, fill);
-        gfx_rect(x, ky0, 24, 50, is_r ? OB_TEXT : in_s ? OB_RED_GLOW : OB_BDR);
+        ob_fill(x, ky0, 24, 50, fill);
+        ob_rect(x, ky0, 24, 50, is_r ? OB_TEXT : in_s ? OB_RED_GLOW : OB_BDR);
     }
 }
 
@@ -997,7 +1244,7 @@ static void draw_dj_spectrum(const rf_state_t *rf, const freq_state_t *fq, const
         if (bh < 4) bh = 4;
         int bx = 20 + i * 24;
         uint16_t c = (v > 75) ? OB_CRIMSON : (v > 45) ? OB_GOLD : OB_VIOLET;
-        gfx_fill_rect(bx, 168 - bh, 16, bh, c);
+        ob_fill(bx, 168 - bh, 16, bh, c);
         gfx_hline(bx, 168 - bh, 16, OB_TEXT);
     }
 
@@ -1033,7 +1280,7 @@ static void draw_lora_chat(const rf_state_t *rf, const lora_state_t *lr, uint32_
     /* live RX network dot in BOTH mode */
     if (lr && m == LORA_MODE_BOTH) {
         uint16_t dc = (lr->active_rx_net == LORA_NET_MESHTASTIC) ? OB_CYAN : OB_GOLD;
-        gfx_fill_rect(SCREEN_W - 12, 39, 6, 8, dc);
+        ob_fill(SCREEN_W - 12, 39, 6, 8, dc);
     }
 
     int n = lr ? lr->msg_count : 0;
@@ -1046,7 +1293,7 @@ static void draw_lora_chat(const rf_state_t *rf, const lora_state_t *lr, uint32_
             bool is_mt = (msg->net == LORA_NET_MESHTASTIC);
             uint16_t nc = msg->outgoing ? OB_EMERALD : (is_mt ? OB_CYAN : OB_GOLD);
             draw_cyber_box(8, y, SCREEN_W - 20, 34, msg->outgoing ? OB_SURF2 : OB_SURF, OB_BDR_DIM, nc, 4);
-            gfx_fill_rect(13, y + 4, 22, 13, nc);
+            ob_fill(13, y + 4, 22, 13, nc);
             gfx_rtext_center(24, y + 4, msg->outgoing ? "TX" : (is_mt ? "MT" : "MC"), OB_BG, RFONT_SM);
             char who[24];
             fit_text(who, sizeof(who), msg->sender, 150, RFONT_SM);
@@ -1088,7 +1335,7 @@ static void draw_lora_chat(const rf_state_t *rf, const lora_state_t *lr, uint32_
     } else {
         gfx_rtext(16, SCREEN_H - 25, cursor_on ? "> TYPE MESSAGE + ENTER_" : "> TYPE MESSAGE + ENTER", OB_MUTED, RFONT_SM);
     }
-    gfx_fill_rect(SCREEN_W - 58, SCREEN_H - 29, 46, 20, busy ? OB_AMBER : OB_EMERALD);
+    ob_fill(SCREEN_W - 58, SCREEN_H - 29, 46, 20, busy ? OB_AMBER : OB_EMERALD);
     gfx_rtext_center(SCREEN_W - 35, SCREEN_H - 25, busy ? "TX.." : "SEND", OB_BG, RFONT_SM);
 }
 
@@ -1125,7 +1372,7 @@ static void draw_lora_nodes(const rf_state_t *rf, const lora_state_t *lr)
         bool mt = (nd->net == LORA_NET_MESHTASTIC);
         uint16_t nc = mt ? OB_CYAN : OB_GOLD;
         draw_cyber_box(8, y, SCREEN_W - 20, 36, OB_SURF, OB_BDR_DIM, nc, 5);
-        gfx_fill_rect(14, y + 9, 24, 18, nc);
+        ob_fill(14, y + 9, 24, 18, nc);
         gfx_rtext_center(26, y + 11, mt ? "MT" : "MC", OB_BG, RFONT_SM);
         char nm[24];
         fit_text(nm, sizeof(nm), nd->name, 150, RFONT_MD);
@@ -1241,14 +1488,14 @@ static void draw_system(const rf_state_t *rf, const lora_state_t *lr)
         bool sel = ((int)r == s_sys_sel);
         draw_cyber_box(8, y, SCREEN_W - 20, SYS_ROW_H - 3, sel ? OB_SURF2 : OB_SURF,
                        sel ? col : OB_BDR_DIM, sel ? OB_TEXT : col, sel ? 6 : 3);
-        if (sel) gfx_fill_rect(8, y + 3, 3, SYS_ROW_H - 9, col);
+        if (sel) ob_fill(8, y + 3, 3, SYS_ROW_H - 9, col);
         gfx_rtext(17, y + 1, title, OB_TEXT, RFONT_SM);
         char subf[64];
         fit_text(subf, sizeof(subf), sub, SCREEN_W - 104, RFONT_SM);
         gfx_rtext(17, y + 13, subf, OB_MUTED, RFONT_SM);
         int vw = gfx_rtext_w(val, RFONT_SM) + 12;
         if (vw < 40) vw = 40;
-        gfx_fill_rect(SCREEN_W - 18 - vw, y + 5, vw, 17, col);
+        ob_fill(SCREEN_W - 18 - vw, y + 5, vw, 17, col);
         gfx_rtext_center(SCREEN_W - 18 - vw / 2, y + 7, val, OB_BG, RFONT_SM);
     }
     draw_scrollbar(SCREEN_W - 8, SYS_ROW_Y0, SYS_ROWS_VIS * SYS_ROW_H - 3, SYS_COUNT, SYS_ROWS_VIS, top, OB_CRIMSON);
@@ -1325,6 +1572,8 @@ static void render_cb(void *arg)
         draw_home_carousel(c->rf, c->fq, c->lr);
     } else if (s_lvl == LVL_TOOL_CAROUSEL) {
         draw_tool_carousel(c->rf, c->lr);
+    } else if (s_find) {
+        draw_signal_finder(c->rf, c->lr, c->now_ms);
     } else {
         if (s_pil == PIL_BLUE) {
             if (s_tool == 0) draw_surveillance(c->rf, c->lr);
@@ -1403,9 +1652,9 @@ static void boot_cb(void *arg)
 
     int pw = (step * 180) / 22;
     if (pw > 180) pw = 180;
-    gfx_fill_rect(SCREEN_W / 2 - 90, 222, 180, 6, OB_SURF2);
+    ob_fill(SCREEN_W / 2 - 90, 222, 180, 6, OB_SURF2);
     if (pw > 4) {
-        gfx_fill_rect(SCREEN_W / 2 - 90, 222, pw, 6,
+        ob_fill(SCREEN_W / 2 - 90, 222, pw, 6,
                       gfx_lerp_col(OB_CRIMSON, OB_GOLD, (uint8_t)(pw * 255 / 180)));
     }
 }
@@ -1432,8 +1681,15 @@ static void send_chat(uint32_t now_ms)
     }
 }
 
+static bool is_find_list(void)
+{
+    return (s_pil == PIL_BLUE && (s_tool == 0 || s_tool == 1 || s_tool == 2)) || (s_pil == PIL_RED && s_tool == 0);
+}
+
 static void enter_level(ui_level_t lvl)
 {
+    find_close();
+    s_rows_n = 0;          /* targets belong to the screen that drew them */
     s_lvl = lvl;
     s_scroll = 0;
     if (lvl == LVL_ACTIVE_TOOL && s_pil == PIL_SYSTEM) s_sys_sel = 0;
@@ -1446,6 +1702,11 @@ static void trigger_open(uint32_t now_ms)
         enter_level((s_pil == PIL_SYSTEM) ? LVL_ACTIVE_TOOL : LVL_TOOL_CAROUSEL);
     } else if (s_lvl == LVL_TOOL_CAROUSEL) {
         enter_level(LVL_ACTIVE_TOOL);
+    } else if (s_find) {
+        return;
+    } else if (is_find_list()) {
+        if (s_rows_n > 0) find_open(&s_rows[0]);
+        else show_toast("NOTHING TO FIND YET", now_ms);
     } else {
         if (s_pil == PIL_BLUE && s_tool == 3) {
             rf_scales_csi_toggle();
@@ -1489,6 +1750,7 @@ static void trigger_open(uint32_t now_ms)
 
 static void trigger_back(void)
 {
+    if (s_find) { find_close(); return; }
     if (s_lvl == LVL_ACTIVE_TOOL) {
         enter_level((s_pil == PIL_SYSTEM) ? LVL_HOME : LVL_TOOL_CAROUSEL);
     } else if (s_lvl == LVL_TOOL_CAROUSEL) {
@@ -1498,6 +1760,7 @@ static void trigger_back(void)
 
 static void nav_lr(int dir, uint32_t now_ms)
 {
+    if (s_find) return;
     if (s_lvl == LVL_HOME) {
         s_pil = (s_pil + PIL_COUNT + dir) % PIL_COUNT;
     } else if (s_lvl == LVL_TOOL_CAROUSEL) {
@@ -1522,6 +1785,7 @@ static void nav_ud(int dir, uint32_t now_ms)
         else trigger_back();
         return;
     }
+    if (s_find) { if (dir < 0) trigger_back(); return; }
     if (s_pil == PIL_SYSTEM) {
         if (dir < 0 && s_sys_sel == 0) { trigger_back(); return; }
         s_sys_sel += dir;
@@ -1635,7 +1899,12 @@ void obsidia_ui_handle_input(const input_event_t *ev)
             freq_step_key(+1);
             return;
         }
-        /* list screens: tap top/bottom half to page */
+        if (s_find) return;                             /* back button handled above */
+        /* list screens: tap a row to find it, tap the right edge to page */
+        if (is_find_list() && x < SCREEN_W - 24 && s_rows_h > 0 && y >= s_rows_y0) {
+            int row = (y - s_rows_y0) / s_rows_h;
+            if (row >= 0 && row < s_rows_n) { find_open(&s_rows[row]); return; }
+        }
         nav_ud(y > SCREEN_H / 2 ? +1 : -1, now_ms);
         break;
     }
@@ -1648,5 +1917,6 @@ void obsidia_ui_render(const rf_state_t *rf, const freq_state_t *fq,
                        const lora_state_t *lr, uint32_t now_ms)
 {
     render_ctx_t ctx = { rf, fq, lr, now_ms };
+    find_sample(rf);
     gfx_render_frame(render_cb, &ctx);
 }

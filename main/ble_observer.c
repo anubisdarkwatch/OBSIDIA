@@ -35,81 +35,89 @@ static bool has_substr_ci(const uint8_t *buf, uint8_t len, const char *needle)
     return false;
 }
 
-static void parse_adv(const uint8_t addr[6], const uint8_t *data, uint8_t len, int8_t rssi)
+typedef struct { uint8_t mac[6]; int8_t rssi; } rid_ctx_t;
+static void on_rid(const uint8_t *msg, void *ctx)
 {
+    rid_ctx_t *c = (rid_ctx_t *)ctx;
+    rf_scales_ingest_drone(c->mac, c->rssi, 0, msg);
+}
+
+/* addr: NimBLE order (least significant byte first). addr_type: BLE_ADDR_* */
+static void parse_adv(const uint8_t addr[6], uint8_t addr_type, const uint8_t *data, uint8_t len, int8_t rssi)
+{
+    uint8_t mac[6];
+    for (int i = 0; i < 6; i++) mac[i] = addr[5 - i];          /* display order */
+    bool rand_addr = (addr_type == BLE_ADDR_RANDOM || addr_type == BLE_ADDR_RANDOM_ID);
+
     ble_kind_t kind = BLE_GENERIC;
     uint32_t fp = 0;
     const char *lbl = "BLE Device";
+    bool away = false;
 
+    /* 1. Drone Remote ID (ASTM F3411): decoded in full, Bluetooth 4 and 5 */
+    rid_ctx_t rc;
+    memcpy(rc.mac, mac, 6); rc.rssi = rssi;
+    if (rd_ble_remote_id(data, len, on_rid, &rc) > 0) {
+        rf_scales_ingest_ble(mac, fnv1a(mac, 6), BLE_DRONE_RID, rssi, "Drone RID", rand_addr, false);
+        return;
+    }
+
+    /* 2. Item trackers (Find My away mode, Tile, SmartTag, Find Hub, Chipolo...) */
+    const char *tname = NULL;
+    rd_tag_t tag = rd_tracker(data, len, &tname, &away);
+    if (tag != RD_TAG_NONE) {
+        switch (tag) {
+        case RD_TAG_APPLE:    kind = BLE_AIRTAG;    break;
+        case RD_TAG_TILE:     kind = BLE_TILE;      break;
+        case RD_TAG_SMARTTAG: kind = BLE_SMARTTAG;  break;
+        case RD_TAG_FINDHUB:  kind = BLE_FMDN;      break;
+        default:              kind = BLE_TAG_OTHER; break;
+        }
+        lbl = tname;
+        fp = fnv1a(data, len > 12 ? 12 : len);
+    }
+
+    /* 3. Roadside camera signs (flock-you): batteries, Raven sensors, serial names */
+    if (kind == BLE_GENERIC) {
+        rd_sign_t sg = rd_camera_advert(data, len);
+        if (sg != RD_SIGN_NONE) {
+            kind = rd_signs[sg].likely ? BLE_FLOCK : BLE_CAM_MAYBE;
+            lbl = (sg == RD_SIGN_RAVEN) ? "Raven Sensor" : (sg == RD_SIGN_BATTERY) ? "Cam Battery" : "Maybe Camera";
+            fp = fnv1a(mac, 6);
+        }
+    }
+
+    /* 4. Other gear: Flipper, body cams, smart glasses */
     size_t pos = 0;
-    while (pos + 2 <= len) {
+    while (kind == BLE_GENERIC && pos + 2 <= len) {
         uint8_t al = data[pos];
         if (al == 0 || pos + 1 + al > len) break;
         uint8_t at = data[pos + 1];
         const uint8_t *v = &data[pos + 2];
         uint8_t vl = (uint8_t)(al - 1);
 
-        if ((at == 0x02 || at == 0x03) && vl >= 2) {
-            /* Incomplete / complete list of 16-bit service UUIDs */
-            for (uint8_t k = 0; k + 1 < vl; k += 2) {
+        if ((at == 0x02 || at == 0x03 || at == 0x16) && vl >= 2) {
+            int step = (at == 0x16) ? vl : 2;      /* service data: only its own UUID */
+            for (uint8_t k = 0; k + 1 < vl; k += step) {
                 uint16_t u = (uint16_t)v[k] | ((uint16_t)v[k + 1] << 8);
-                if (u == 0x3081 || u == 0x3082 || u == 0x3083) {
-                    kind = BLE_FLIPPER; fp = fnv1a(addr, 6); lbl = "Flipper";
-                } else if (u == 0xFEED && kind == BLE_GENERIC) {
-                    kind = BLE_TILE; fp = fnv1a(addr, 6); lbl = "Tile Tag";
-                } else if (u == 0xFD5A && kind == BLE_GENERIC) {
-                    kind = BLE_SMARTTAG; fp = fnv1a(addr, 6); lbl = "SmartTag";
-                } else if (u == 0xFD5F && kind == BLE_GENERIC) {
-                    kind = BLE_META_GLASSES; fp = fnv1a(addr, 6); lbl = "Meta Glasses";
-                }
+                if (u == 0x3081 || u == 0x3082 || u == 0x3083) { kind = BLE_FLIPPER; lbl = "Flipper"; }
+                else if (u == 0xFD5F) { kind = BLE_META_GLASSES; lbl = "Meta Glasses"; }
             }
-        } else if (at == 0x16 && vl >= 3) {
-            uint16_t u = (uint16_t)v[0] | ((uint16_t)v[1] << 8);
-            if (u == 0xFFFA && v[2] == 0x0D) { kind = BLE_DRONE_RID; fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "Drone RID"; }
-            else if (u == 0xFEED) { kind = BLE_TILE;     fp = fnv1a(v, vl > 10 ? 10 : vl); lbl = "Tile Tag"; }
-            else if (u == 0xFD5A) { kind = BLE_SMARTTAG; fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "SmartTag"; }
-            /* 0xFEAA is shared with ordinary Eddystone beacons: only frame types 0x40/0x41
-             * are Google Find My Device Network trackers. */
-            else if (u == 0xFEAA && (v[2] == 0x40 || v[2] == 0x41)) {
-                kind = BLE_FMDN; fp = fnv1a(v, vl > 12 ? 12 : vl); lbl = "FindMy Tag";
-            }
-            else if (u == 0xFD5F) { kind = BLE_META_GLASSES; fp = fnv1a(addr, 6); lbl = "Meta Glasses"; }
-            else if (u == 0x3081 || u == 0x3082 || u == 0x3083) { kind = BLE_FLIPPER; fp = fnv1a(addr, 6); lbl = "Flipper"; }
-        } else if (at == 0xFF && vl >= 4) {
+        } else if (at == 0xFF && vl >= 2) {
             uint16_t m = (uint16_t)v[0] | ((uint16_t)v[1] << 8);
-            if (m == 0x004C && v[2] == 0x12 && vl >= 5) {
-                kind = BLE_AIRTAG;
-                fp = fnv1a(&v[2], vl - 2 > 10 ? 10 : (size_t)(vl - 2));
-                lbl = "AirTag";
-            } else if (m == 0x01AB || m == 0x0D53) {
-                kind = BLE_META_GLASSES;
-                fp = fnv1a(addr, 6);
-                lbl = "Meta Glasses";
-            } else if (m == 0x0757) {
-                kind = BLE_AXON;
-                fp = fnv1a(addr, 6);
-                lbl = "Axon Body";
-            } else if (m == 0x09C8) {
-                kind = BLE_FLOCK;
-                fp = fnv1a(addr, 6);
-                lbl = "Flock Cam";
-            }
+            if (m == 0x01AB || m == 0x0D53) { kind = BLE_META_GLASSES; lbl = "Meta Glasses"; }
+            else if (m == 0x0757) { kind = BLE_AXON; lbl = "Axon Body"; }
         } else if ((at == 0x08 || at == 0x09) && vl >= 3) {
-            if (has_substr_ci(v, vl, "flock") || has_substr_ci(v, vl, "fs ext")) {
-                kind = BLE_FLOCK; fp = fnv1a(addr, 6); lbl = "Flock Cam";
-            } else if (has_substr_ci(v, vl, "axon") || has_substr_ci(v, vl, "taser")) {
-                kind = BLE_AXON; fp = fnv1a(addr, 6); lbl = "Axon Body";
-            } else if (has_substr_ci(v, vl, "ray-ban") || has_substr_ci(v, vl, "rb meta")) {
-                kind = BLE_META_GLASSES; fp = fnv1a(addr, 6); lbl = "Meta Glasses";
-            } else if (has_substr_ci(v, vl, "flipper")) {
-                kind = BLE_FLIPPER; fp = fnv1a(addr, 6); lbl = "Flipper";
-            }
+            if (has_substr_ci(v, vl, "axon") || has_substr_ci(v, vl, "taser")) { kind = BLE_AXON; lbl = "Axon Body"; }
+            else if (has_substr_ci(v, vl, "ray-ban") || has_substr_ci(v, vl, "rb meta")) { kind = BLE_META_GLASSES; lbl = "Meta Glasses"; }
+            else if (has_substr_ci(v, vl, "flipper")) { kind = BLE_FLIPPER; lbl = "Flipper"; }
         }
+        if (kind != BLE_GENERIC) fp = fnv1a(mac, 6);
         pos += 1 + al;
     }
 
     if (kind != BLE_GENERIC || rssi >= -78) {
-        rf_scales_ingest_ble(addr, fp, kind, rssi, lbl);
+        rf_scales_ingest_ble(mac, fp, kind, rssi, lbl, rand_addr, away);
     }
 }
 
@@ -117,11 +125,11 @@ static int gap_cb(struct ble_gap_event *ev, void *arg)
 {
     (void)arg;
     if (ev->type == BLE_GAP_EVENT_DISC) {
-        parse_adv(ev->disc.addr.val, ev->disc.data, ev->disc.length_data, ev->disc.rssi);
+        parse_adv(ev->disc.addr.val, ev->disc.addr.type, ev->disc.data, ev->disc.length_data, ev->disc.rssi);
     }
 #if CONFIG_BT_NIMBLE_EXT_ADV
     else if (ev->type == BLE_GAP_EVENT_EXT_DISC) {
-        parse_adv(ev->ext_disc.addr.val, ev->ext_disc.data, ev->ext_disc.length_data, ev->ext_disc.rssi);
+        parse_adv(ev->ext_disc.addr.val, ev->ext_disc.addr.type, ev->ext_disc.data, ev->ext_disc.length_data, ev->ext_disc.rssi);
     }
 #endif
     return 0;

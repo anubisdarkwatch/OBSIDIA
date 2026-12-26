@@ -707,13 +707,13 @@
           {
             title: 'Surveillance — BLE Tracker & Camera Watch',
             tag: 'PASSIVE SCAN',
-            desc: 'Listens to nearby Bluetooth LE advertisements and flags Apple AirTags, Samsung SmartTags, Tile, Google Find My Device tags, Flipper Zeros, Flock Safety LPR cameras, Axon bodycams and Meta Ray-Ban glasses. The list is sorted with trackers first, then by signal strength, and shows how many times each device has been seen. A tracker that keeps showing up close to you (seen 4+ times at strong signal) is marked SHADOW.',
-            tip: 'Receive-only: nothing is transmitted. Scroll the list with the trackball, swipe or W / S keys. Detections are logged to /sdcard/OBSIDIA/ when a MicroSD card is inserted.'
+            desc: 'Listens to nearby Bluetooth LE advertisements and flags Apple Find My items and AirTags, Samsung SmartTags, Google Find Hub tags, Tile, Chipolo, Flipper Zeros, Axon bodycams and Meta Ray-Ban glasses. It also spots surveillance cameras: Flock Safety LPR cameras over Bluetooth and Wi-Fi (their network names, maker prefixes and battery packs) and Raven gunshot sensors, with weaker signs shown as MAYBE CAM. Each row shows the maker of the device (from the built-in IEEE list) when its address is public. A Find My tag that has been separated from its owner is marked AWAY TAG, and a tracker that keeps showing up close to you (seen 4+ times at strong signal) is marked SHADOW.',
+            tip: 'Receive-only: nothing is transmitted. Scroll the list with the trackball, swipe or W / S keys. Press OK on the top row, or tap any row, to walk it down with Signal Finder. Detections are logged to /sdcard/OBSIDIA/ when a MicroSD card is inserted.'
           },
           {
-            title: 'Wi-Fi IDS — Deauth & Evil Twin',
+            title: 'Wi-Fi IDS — Deauth, Evil Twin & Fake AP',
             tag: 'INTRUSION DETECT',
-            desc: 'Watches Wi-Fi management traffic for deauthentication / disassociation floods (the usual first step of a Wi-Fi attack) and for Evil Twin access points: the same network name broadcast from an unexpected radio or with weaker security. The screen shows deauth frames per second, the flagged network name and a 2.4 GHz channel activity chart.',
+            desc: 'Watches Wi-Fi management traffic for deauthentication / disassociation floods (the usual first step of a Wi-Fi attack) and for Evil Twin access points: the same network name broadcast from an unexpected radio or with weaker security. A Fake AP panel flags one radio answering to 3 or more network names within a minute, the way a Wi-Fi Pineapple or karma attack lures phones, and lists the names it is using. The screen also shows deauth frames per second and a 2.4 GHz channel activity chart.',
             tip: 'Alerts also raise the threat score shown in the top bar on every screen.'
           },
           {
@@ -725,8 +725,14 @@
           {
             title: 'Drone // RF — Remote ID & Jamming Watch',
             tag: 'AIRSPACE',
-            desc: 'Lists drones broadcasting FAA Remote ID over Bluetooth, with signal strength, and shows 2.4 GHz channel occupancy. If many channels light up at once, it counts them as jammed and the screen turns red.',
-            tip: 'Remote ID is required on most drones flown in the US, so nearby legal drones should show up here.'
+            desc: 'Decodes drone Remote ID (ASTM F3411) broadcast over Bluetooth and Wi-Fi beacons. Each drone card shows its serial number, whether it is airborne, on the ground, faulty or sending an EMERGENCY, its altitude, height above takeoff, speed, the operator\'s Self-ID text, and how far away and in which direction its pilot is standing. Emergencies are listed first and raise the threat score. A strip below shows 2.4 GHz channel occupancy: if many channels light up at once, they count as jammed and the screen turns red.',
+            tip: 'Remote ID is required on most drones flown in the US, EU and UK, so nearby legal drones should show up here. Press OK on a drone to walk toward it with Signal Finder.'
+          },
+          {
+            title: 'Signal Finder — Warmer / Colder',
+            tag: 'FOXHUNT',
+            desc: 'Locks onto one tracker, camera, drone or access point and follows only that device: the radio stays on its channel, a large dBm gauge fills as you get closer, and the screen tells you GETTING WARMER, GETTING COLDER, HOLD STEADY or RIGHT HERE. A trace of recent readings and your best signal so far help you sweep a room or a car.',
+            tip: 'Open it with OK on Surveillance, Drone // RF or Wi-Fi Recon (top row), or tap a row on a touch screen. Back, up or Esc closes it. Hold the device still for a second at each spot: Bluetooth readings come a few times per second.'
           }
         ]
       },
@@ -738,7 +744,7 @@
           {
             title: 'Wi-Fi Recon & Security Posture Grader',
             tag: '2.4 / 5 GHZ',
-            desc: 'Sweeps nearby access points, ranks them by live signal strength (RSSI), shows channel and BSSID, and color-grades security posture at a glance: OPEN / WEP (Crimson alert), WPA2 (Gold), and WPA3 (Emerald).',
+            desc: 'Sweeps nearby access points, ranks them by live signal strength (RSSI), shows channel and the router\'s maker (from the built-in IEEE list), and color-grades security posture at a glance: OPEN / WEP (Crimson alert), WPA2 (Gold), and WPA3 (Emerald). Press OK or tap a network to find it with Signal Finder.',
             tip: 'Hidden networks and Evil Twin suspects are marked. 2.4 GHz on all boards; 5 GHz and Wi-Fi 6 (AX) on T-Dongle-C5, NM-CYD-C5 and Tab5.'
           },
           {

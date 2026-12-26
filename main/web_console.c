@@ -4,12 +4,14 @@
 #include "gfx_engine.h"
 #include "lora_mesh.h"
 #include "rf_scales.h"
+#include "oui_makers.h"
 #include "scales_cfg.h"
 #include "scales_ui.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -57,8 +59,12 @@ static const char HTML_PAGE[] =
 "<div class='card mesh'><div class='k'>LoRa nodes heard</div><div class='scroll'><table><thead><tr><th>NET</th><th>NAME</th><th>RSSI</th><th>SNR</th><th>HOPS</th><th>AGE</th></tr></thead><tbody id='nodes'></tbody></table></div></div>"
 "</div>"
 "<div class='grid'>"
-"<div class='card blue'><div class='k'>BLE watchlist</div><div class='scroll'><table><thead><tr><th>KIND</th><th>LABEL</th><th>MAC</th><th>RSSI</th><th>SEEN</th></tr></thead><tbody id='ble'></tbody></table></div></div>"
-"<div class='card red'><div class='k'>Wi-Fi access points</div><div class='scroll'><table><thead><tr><th>SSID</th><th>CH</th><th>AUTH</th><th>RSSI</th><th>FLAGS</th></tr></thead><tbody id='aps'></tbody></table></div></div>"
+"<div class='card blue'><div class='k'>BLE watchlist</div><div class='scroll'><table><thead><tr><th>KIND</th><th>LABEL</th><th>MAC</th><th>MAKER</th><th>RSSI</th><th>SEEN</th></tr></thead><tbody id='ble'></tbody></table></div></div>"
+"<div class='card red'><div class='k'>Wi-Fi access points</div><div class='scroll'><table><thead><tr><th>SSID</th><th>CH</th><th>AUTH</th><th>MAKER</th><th>RSSI</th><th>FLAGS</th></tr></thead><tbody id='aps'></tbody></table></div></div>"
+"</div>"
+"<div class='grid'>"
+"<div class='card blue'><div class='k'>Drone Remote ID</div><div class='scroll'><table><thead><tr><th>ID</th><th>STATE</th><th>ALT</th><th>HGT</th><th>SPEED</th><th>PILOT</th><th>RSSI</th></tr></thead><tbody id='drn'></tbody></table></div></div>"
+"<div class='card blue'><div class='k'>Fake AP watch (one radio, many names)</div><div class='scroll'><table><thead><tr><th>MAC</th><th>NAMES</th><th>CH</th><th>RSSI</th><th>FIRST NAMES</th></tr></thead><tbody id='fak'></tbody></table></div></div>"
 "</div>"
 "<div class='grid'>"
 "<div class='card freq'><div class='k'>DJ phone-mic bridge &amp; TrackID</div>"
@@ -86,12 +92,12 @@ static const char HTML_PAGE[] =
 "$('micBtn').textContent='STOP PHONE MIC';"
 "tm=setInterval(()=>{an.getByteFrequencyData(buf);let eq=[];for(let i=0;i<12;i++){eq.push(Math.round(buf[i*4+2]*100/255));}"
 "let eng=Math.round((eq[0]+eq[1]+eq[2])/3);fetch('/api/audio?e='+eng+'&s='+eng+'&eq='+eq.join(','));},180);}catch(e){alert('Phone mic needs HTTPS or localhost; tap tempo and key work anywhere.');}}"
-"const KIND=['BLE','AIRTAG','SMARTTAG','TILE','FMDN','FLIPPER','DRONE RID','FLOCK LPR','AXON','META RB'];"
+"const KIND=['BLE','FIND MY','SMARTTAG','TILE','FIND HUB','FLIPPER','DRONE RID','FLOCK','AXON','META RB','TRACKER','MAYBE CAM'];"
 "const AUTH=['OPEN','WEP','WPA2','WPA3'];const NET=['MT','MC'];"
 "async function poll(){try{const d=await(await fetch('/api/state')).json();"
 "$('bd').textContent=d.board+' // AURA '+d.aura+' // UP '+age(d.up);"
 "$('sc').textContent=String(d.score).padStart(2,'0');"
-"$('rf').textContent='2G:'+d.ap2+' 5G:'+d.ap5+' BLE:'+d.ble+' TRK:'+d.trk+' TWIN:'+d.tw+' DEAUTH:'+d.dea+'/s';"
+"$('rf').textContent='2G:'+d.ap2+' 5G:'+d.ap5+' BLE:'+d.ble+' TRK:'+d.trk+' UAV:'+d.dr.length+' FAKE AP:'+d.fk.length+' TWIN:'+d.tw+' DEAUTH:'+d.dea+'/s';"
 "$('ch').textContent=d.chyron||'';"
 "$('fq').textContent=(d.bpm/10).toFixed(1)+' BPM '+d.cam+' ('+d.key+')';"
 "$('fqs').textContent=d.fsrc+' | '+d.phr+' | TAGS:'+d.tags;"
@@ -102,8 +108,11 @@ static const char HTML_PAGE[] =
 "document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',+b.dataset.m===L.mi));"
 "$('msgs').innerHTML=L.msgs.map(m=>'<div class=msg><span class='+(m.o?'me':NET[m.n].toLowerCase())+'>'+(m.o?'TX':NET[m.n])+' '+esc(m.s)+'</span> <span class=k>'+(m.o?'':m.r+'dBm '+m.h+'hop ')+age(m.a)+'</span><br>'+esc(m.t)+'</div>').join('')||'<div class=k>no messages yet</div>';"
 "$('nodes').innerHTML=L.nodes.map(n=>'<tr><td class='+NET[n.n].toLowerCase()+'>'+NET[n.n]+'</td><td>'+esc(n.s)+'</td><td>'+n.r+'</td><td>'+n.q+'</td><td>'+n.h+'</td><td>'+age(n.a)+'</td></tr>').join('');"
-"$('ble').innerHTML=d.bl.map(b=>'<tr><td class='+(b.sh?'al':b.k?'wn':'')+'>'+(b.sh?'SHADOW ':'')+KIND[b.k]+'</td><td>'+esc(b.l)+'</td><td>'+b.m+'</td><td>'+b.r+'</td><td>'+b.c+'</td></tr>').join('');"
-"$('aps').innerHTML=d.al.map(a=>'<tr><td class='+(a.tw?'al':'')+'>'+(a.s?esc(a.s):'<i class=k>hidden</i>')+'</td><td>'+a.c+(a.b?' 5G':'')+'</td><td class='+(a.u<2?'al':'')+'>'+AUTH[a.u]+'</td><td>'+a.r+'</td><td>'+(a.tw?'TWIN ':'')+(a.x?'AX':'')+'</td></tr>').join('');"
+"$('ble').innerHTML=d.bl.map(b=>'<tr><td class='+(b.sh?'al':b.k?'wn':'')+'>'+(b.sh?'SHADOW ':b.aw?'AWAY ':'')+(KIND[b.k]||'?')+(b.w?' WIFI':'')+'</td><td>'+esc(b.l)+'</td><td>'+b.m+'</td><td>'+esc(b.mk||'')+'</td><td>'+b.r+'</td><td>'+b.c+'</td></tr>').join('');"
+"$('aps').innerHTML=d.al.map(a=>'<tr><td class='+(a.tw?'al':'')+'>'+(a.s?esc(a.s):'<i class=k>hidden</i>')+'</td><td>'+a.c+(a.b?' 5G':'')+'</td><td class='+(a.u<2?'al':'')+'>'+AUTH[a.u]+'</td><td>'+esc(a.mk||'')+'</td><td>'+a.r+'</td><td>'+(a.tw?'TWIN ':'')+(a.x?'AX':'')+'</td></tr>').join('');"
+"const f1=v=>v===null?'--':v;"
+"$('drn').innerHTML=d.dr.map(x=>'<tr><td>'+esc(x.id||x.m)+(x.t?'<br><span class=k>'+esc(x.t)+'</span>':'')+'</td><td class='+(x.e?'al':'')+'>'+(x.e?'EMERGENCY':x.f?'FAULT':x.a?'AIRBORNE':'GROUND')+'</td><td>'+f1(x.alt)+'</td><td>'+f1(x.h)+'</td><td>'+f1(x.v)+'</td><td>'+(x.pd===null?'--':x.pd+'m')+'</td><td>'+x.r+(x.w?' WIFI':' BLE')+'</td></tr>').join('')||'<tr><td colspan=7 class=k>no Remote ID heard</td></tr>';"
+"$('fak').innerHTML=d.fk.map(x=>'<tr><td class=al>'+x.m+'</td><td>'+x.n+'</td><td>'+x.c+'</td><td>'+x.r+'</td><td>'+esc(x.a)+', '+esc(x.b)+'</td></tr>').join('')||'<tr><td colspan=5 class=k>clear</td></tr>';"
 "$('scr').classList.toggle('hide',!!d.deck);"
 "}catch(e){$('bd').textContent='OFFLINE';}}poll();setInterval(poll,1500);"
 "</script></body></html>";
@@ -236,10 +245,13 @@ static esp_err_t h_state(httpd_req_t *r)
     for (int i = 0; i < RF_MAX_BLE; i++) {
         const rf_ble_t *b = &s_rf.ble[i];
         if (!b->seen || !b->last_ms) continue;
-        jw_printf(w, "%s{\"k\":%d,\"sh\":%d,\"r\":%d,\"c\":%lu,\"m\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"l\":",
-                  first ? "" : ",", (int)b->kind, b->is_shadow ? 1 : 0, (int)b->rssi, (unsigned long)b->seen,
+        jw_printf(w, "%s{\"k\":%d,\"sh\":%d,\"aw\":%d,\"w\":%d,\"r\":%d,\"c\":%lu,\"m\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"l\":",
+                  first ? "" : ",", (int)b->kind, b->is_shadow ? 1 : 0, b->away ? 1 : 0, b->via ? 1 : 0,
+                  (int)b->rssi, (unsigned long)b->seen,
                   b->mac[0], b->mac[1], b->mac[2], b->mac[3], b->mac[4], b->mac[5]);
         jw_str(w, b->label);
+        const char *mk = b->rand_addr ? NULL : (b->via ? oui_maker_radio(b->mac) : oui_maker(b->mac));
+        jw_raw(w, ",\"mk\":", 6); jw_str(w, mk ? mk : "");
         jw_raw(w, "}", 1);
         first = false;
     }
@@ -253,6 +265,48 @@ static esp_err_t h_state(httpd_req_t *r)
                   a->channel, a->band, a->auth_lvl > 3 ? 2 : a->auth_lvl, (int)a->rssi,
                   a->flag_twin ? 1 : 0, a->is_wifi6 ? 1 : 0);
         jw_str(w, a->ssid);
+        const char *mk = oui_maker_radio(a->bssid);
+        jw_raw(w, ",\"mk\":", 6); jw_str(w, mk ? mk : "");
+        jw_raw(w, "}", 1);
+        first = false;
+    }
+    /* Remote ID drones */
+    jw_raw(w, "],\"dr\":[", 8);
+    first = true;
+    for (int i = 0; i < RF_MAX_DRONES; i++) {
+        const rd_drone_t *d = &s_rf.drones[i];
+        if (!d->last_ms) continue;
+        char alt[12] = "null", hgt[12] = "null", spd[12] = "null", pd[16] = "null";
+        if (!isnan(d->alt))    snprintf(alt, sizeof(alt), "%d", (int)lroundf(d->alt));
+        if (!isnan(d->height)) snprintf(hgt, sizeof(hgt), "%d", (int)lroundf(d->height));
+        if (!isnan(d->speed))  snprintf(spd, sizeof(spd), "%.1f", (double)d->speed);
+        if (d->located && d->pilot) {
+            const double rr = 0.017453292519943295;
+            double a = sin((d->pilot_lat - d->lat) * rr / 2), b = sin((d->pilot_lon - d->lon) * rr / 2);
+            double h = a * a + cos(d->lat * rr) * cos(d->pilot_lat * rr) * b * b;
+            snprintf(pd, sizeof(pd), "%d", (int)(12742000.0 * asin(sqrt(h < 1 ? h : 1))));
+        }
+        jw_printf(w, "%s{\"m\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"e\":%d,\"f\":%d,\"a\":%d,\"w\":%d,\"r\":%d,"
+                     "\"alt\":%s,\"h\":%s,\"v\":%s,\"pd\":%s,\"id\":",
+                  first ? "" : ",", d->mac[0], d->mac[1], d->mac[2], d->mac[3], d->mac[4], d->mac[5],
+                  d->emergency ? 1 : 0, d->faulty ? 1 : 0, d->airborne ? 1 : 0, d->via ? 1 : 0, (int)d->rssi,
+                  alt, hgt, spd, pd);
+        jw_str(w, d->id);
+        jw_raw(w, ",\"t\":", 5); jw_str(w, d->text);
+        jw_raw(w, "}", 1);
+        first = false;
+    }
+    /* Fake APs */
+    jw_raw(w, "],\"fk\":[", 8);
+    first = true;
+    for (int i = 0; i < RF_MAX_FAKES; i++) {
+        const rf_fake_t *f = &s_rf.fakes[i];
+        if (!f->last_ms) continue;
+        jw_printf(w, "%s{\"m\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"n\":%u,\"c\":%u,\"r\":%d,\"a\":",
+                  first ? "" : ",", f->mac[0], f->mac[1], f->mac[2], f->mac[3], f->mac[4], f->mac[5],
+                  (unsigned)f->names, (unsigned)f->channel, (int)f->rssi);
+        jw_str(w, f->name[0]);
+        jw_raw(w, ",\"b\":", 5); jw_str(w, f->name[1]);
         jw_raw(w, "}", 1);
         first = false;
     }

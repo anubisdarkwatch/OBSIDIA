@@ -15,6 +15,10 @@ jobs:
         run: |
           cc -O2 -Wall -Werror -Imain tools/test_crypto.c main/obsidia_crypto.c -o test_crypto
           ./test_crypto
+      - name: Radio decoders (trackers, Remote ID, camera signs, fake AP, maker names)
+        run: |
+          cc -O2 -Wall -Werror -Imain tools/test_decode.c main/rf_decode.c main/oui_makers.c -lm -o test_decode
+          ./test_decode
 
   firmware:
     runs-on: ubuntu-latest

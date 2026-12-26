@@ -486,6 +486,110 @@ void gfx_round_rect(int x, int y, int w, int h, int r, uint16_t col)
     }
 }
 
+/* ---- anti-aliased rounded shapes -------------------------------------------
+ * Corner pixels get partial coverage, so cards, pills and buttons have smooth
+ * curves on the 565 panel instead of stair-stepped corners. */
+static inline int aa_cov(float d, float r)
+{
+    float c = r - d + 0.5f;
+    if (c <= 0.0f) return 0;
+    if (c >= 1.0f) return 256;
+    return (int)(c * 256.0f);
+}
+
+static int clamp_radius(int w, int h, int r)
+{
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    return r < 0 ? 0 : r;
+}
+
+static void span_a(int x, int y, int w, uint16_t col, uint8_t alpha)
+{
+    if (w <= 0 || y < s_band_y0 || y >= s_band_y1) return;
+    if (alpha == 255) gfx_hline(x, y, w, col);
+    else gfx_fill_rect_a(x, y, w, 1, col, alpha);
+}
+
+void gfx_fill_round_rect_aa(int x, int y, int w, int h, int r, uint16_t col, uint8_t alpha)
+{
+    if (w <= 0 || h <= 0 || y + h <= s_band_y0 || y >= s_band_y1) return;
+    r = clamp_radius(w, h, r);
+    if (r < 1) {
+        if (alpha == 255) gfx_fill_rect(x, y, w, h, col); else gfx_fill_rect_a(x, y, w, h, col, alpha);
+        return;
+    }
+    if (alpha == 255) gfx_fill_rect(x, y + r, w, h - 2 * r, col);
+    else gfx_fill_rect_a(x, y + r, w, h - 2 * r, col, alpha);
+    for (int i = 0; i < r; i++) {
+        int yt = y + i, yb = y + h - 1 - i;
+        bool vt = yt >= s_band_y0 && yt < s_band_y1, vb = yb >= s_band_y0 && yb < s_band_y1;
+        if (!vt && !vb) continue;
+        float dy = (float)r - ((float)i + 0.5f);
+        int solid = r;                       /* first fully covered column */
+        for (int j = 0; j < r; j++) {
+            float dx = (float)r - ((float)j + 0.5f);
+            int c = aa_cov(sqrtf(dx * dx + dy * dy), (float)r);
+            if (c >= 256) { solid = j; break; }
+            if (c <= 0) continue;
+            uint8_t a = (uint8_t)((c * alpha) >> 8);
+            if (vt) { gfx_px_a(x + j, yt, col, a); gfx_px_a(x + w - 1 - j, yt, col, a); }
+            if (vb && yb != yt) { gfx_px_a(x + j, yb, col, a); gfx_px_a(x + w - 1 - j, yb, col, a); }
+        }
+        if (vt) span_a(x + solid, yt, w - 2 * solid, col, alpha);
+        if (vb && yb != yt) span_a(x + solid, yb, w - 2 * solid, col, alpha);
+    }
+}
+
+/* Corner arcs of thickness t; full = also the straight edges, else `len` px of
+ * edge next to each arc (a rounded HUD bracket). */
+static void round_frame(int x, int y, int w, int h, int r, int t, int len, bool full, uint16_t col)
+{
+    if (w <= 0 || h <= 0 || y + h <= s_band_y0 || y >= s_band_y1) return;
+    r = clamp_radius(w, h, r);
+    if (t < 1) t = 1;
+    int ex = full ? w - 2 * r : len, ey = full ? h - 2 * r : len;
+    if (ex > w - 2 * r) ex = w - 2 * r;
+    if (ey > h - 2 * r) ey = h - 2 * r;
+    for (int k = 0; k < t; k++) {
+        if (full) {
+            gfx_hline(x + r, y + k, ex, col);          gfx_hline(x + r, y + h - 1 - k, ex, col);
+            gfx_vline(x + k, y + r, ey, col);          gfx_vline(x + w - 1 - k, y + r, ey, col);
+        } else if (len > 0) {
+            gfx_hline(x + r, y + k, ex, col);          gfx_hline(x + w - r - ex, y + k, ex, col);
+            gfx_hline(x + r, y + h - 1 - k, ex, col);  gfx_hline(x + w - r - ex, y + h - 1 - k, ex, col);
+            gfx_vline(x + k, y + r, ey, col);          gfx_vline(x + k, y + h - r - ey, ey, col);
+            gfx_vline(x + w - 1 - k, y + r, ey, col);  gfx_vline(x + w - 1 - k, y + h - r - ey, ey, col);
+        }
+    }
+    if (r < 1) return;
+    for (int i = 0; i < r; i++) {
+        int yt = y + i, yb = y + h - 1 - i;
+        bool vt = yt >= s_band_y0 && yt < s_band_y1, vb = yb >= s_band_y0 && yb < s_band_y1;
+        if (!vt && !vb) continue;
+        float dy = (float)r - ((float)i + 0.5f);
+        for (int j = 0; j < r; j++) {
+            float dx = (float)r - ((float)j + 0.5f);
+            float d = sqrtf(dx * dx + dy * dy);
+            int c = aa_cov(d, (float)r) - aa_cov(d, (float)(r - t));
+            if (c <= 0) continue;
+            uint8_t a = (uint8_t)(c >= 256 ? 255 : c);
+            if (vt) { gfx_px_a(x + j, yt, col, a); gfx_px_a(x + w - 1 - j, yt, col, a); }
+            if (vb && yb != yt) { gfx_px_a(x + j, yb, col, a); gfx_px_a(x + w - 1 - j, yb, col, a); }
+        }
+    }
+}
+
+void gfx_round_rect_aa(int x, int y, int w, int h, int r, uint16_t col)
+{
+    round_frame(x, y, w, h, r, 1, 0, true, col);
+}
+
+void gfx_round_corners_aa(int x, int y, int w, int h, int r, int len, int t, uint16_t col)
+{
+    round_frame(x, y, w, h, r, t, len, false, col);
+}
+
 void gfx_glass_card(int x, int y, int w, int h, uint16_t accent_col, bool active)
 {
     if (y + h <= s_band_y0 || y >= s_band_y1) return;

@@ -35,6 +35,12 @@ static volatile bool     s_scan_req = false;
 static volatile int8_t   s_ap_req = -1;      /* -1 = none, 0 = sentinel, 1 = web deck AP */
 static TaskHandle_t      s_rf_task = NULL;
 static char              s_ap_pass[20] = "obsidia-0000";
+static rd_roster_t       s_roster;           /* fake-AP watch: radios and the names they use */
+static uint8_t           s_hop = 0;          /* 2.4 GHz listen-channel rotation between scans */
+
+static void ingest_ble_locked(const uint8_t mac[6], uint32_t fp, ble_kind_t kind, int8_t rssi,
+                              const char *label, bool rand_addr, bool away, uint8_t via);
+static void ingest_drone_locked(const uint8_t mac[6], int8_t rssi, uint8_t via, const uint8_t *msg);
 
 #if BOARD_HAS_802154 && CONFIG_IEEE802154_ENABLED
 static SemaphoreHandle_t s_ed_sem = NULL;
@@ -96,6 +102,14 @@ static uint8_t auth_lvl(wifi_auth_mode_t m)
     }
 }
 
+/* Remote ID messages from one Wi-Fi frame are gathered first (at most a 9-message pack) */
+static const uint8_t *s_rid_buf[9];
+static void rid_collect(const uint8_t *msg, void *ctx)
+{
+    int *cnt = (int *)ctx;
+    if (*cnt < 9) s_rid_buf[(*cnt)++] = msg;
+}
+
 /* Promiscuous RX: catches Deauth/Disassoc (MA'AT), Probe Request SSIDs (DUAT), and channel energy */
 static void promisc_cb(void *buf, wifi_promiscuous_pkt_type_t type)
 {
@@ -115,6 +129,37 @@ static void promisc_cb(void *buf, wifi_promiscuous_pkt_type_t type)
     } else if (ch >= 36 && ch <= 177) {
         int b = ch5g_bin(ch);
         if (eng > s_st.spec_5g[b]) s_st.spec_5g[b] = eng;
+    }
+
+    /* Signal Finder on an access point: every frame it sends is a reading */
+    if (s_st.focus_on && s_st.focus_is_ap && len >= 16 && memcmp(p + 10, s_st.focus_mac, 6) == 0) {
+        s_st.focus_rssi = rssi;
+        s_st.focus_hits++;
+        s_st.focus_ms = now_ms();
+    }
+
+    if (type == WIFI_PKT_MGMT && len >= 28) {
+        int n = len - 4;                    /* without the checksum */
+        uint8_t from[6];
+        char name[33];
+        /* Fake AP: one radio announcing many names (our own lab beacons excluded) */
+        if (rd_announce(p, n, from, name) &&
+            !(from[0] == 0x02 && from[1] == 0xA0 && from[2] == 0xB1 && from[3] == 0x5C && from[4] == 0xA1)) {
+            rd_roster_hear(&s_roster, from, name, ch, rssi, (uint32_t)now_ms());
+        }
+        /* Roadside camera signs (flock-you) */
+        rd_sign_t sg = rd_camera_frame(p, n);
+        if (sg != RD_SIGN_NONE) {
+            bool likely = rd_signs[sg].likely;
+            ingest_ble_locked(p + 10, 0, likely ? BLE_FLOCK : BLE_CAM_MAYBE, rssi,
+                              likely ? "Flock Wi-Fi" : "Maybe Camera", false, false, 1);
+        }
+        /* Remote ID over Wi-Fi (beacon vendor element or NAN) */
+        if (p[0] == 0x80 || p[0] == 0xD0) {
+            int cnt = 0;
+            rd_wifi_remote_id(p, n, rid_collect, &cnt);
+            for (int i = 0; i < cnt; i++) ingest_drone_locked(p + 10, rssi, 1, s_rid_buf[i]);
+        }
     }
 
     if (type == WIFI_PKT_MGMT && len >= 26) {
@@ -323,11 +368,53 @@ static void evaluate_scales_locked(uint64_t now)
         if (t->last_ms == 0) continue;
         if (now - t->last_ms > 45000ULL) { t->last_ms = 0; continue; }
         btot++;
-        if (t->kind == BLE_DRONE_RID) bdron++;
-        else if (t->kind != BLE_GENERIC) {
+        if (t->kind == BLE_DRONE_RID) continue;
+        if (t->kind == BLE_FLOCK || t->kind == BLE_CAM_MAYBE) { if (t->kind == BLE_FLOCK) cams++; continue; }
+        if (t->kind != BLE_GENERIC) {
             btag++;
             if (t->seen >= 4 && t->rssi >= -78) { t->is_shadow = true; shadow = true; }
         }
+    }
+
+    /* Decoded Remote ID drones: forget after a minute of silence */
+    bool emergency = false;
+    for (int i = 0; i < RF_MAX_DRONES; i++) {
+        rd_drone_t *d = &s_st.drones[i];
+        if (d->last_ms == 0) continue;
+        if (now - d->last_ms > 60000ULL) { d->last_ms = 0; continue; }
+        bdron++;
+        if (d->emergency) emergency = true;
+    }
+
+    /* Fake APs: radios that used three or more names within a minute */
+    rd_roster_tidy(&s_roster, (uint32_t)now);
+    memset(s_st.fakes, 0, sizeof(s_st.fakes));
+    uint16_t fakes = 0;
+    for (int i = 0; i < s_roster.count; i++) {
+        const rd_radio_t *r = &s_roster.list[i];
+        if (!rd_radio_caught(r)) continue;
+        int slot = fakes < RF_MAX_FAKES ? fakes : -1;
+        if (slot < 0) {   /* keep the most recently heard */
+            for (int k = 0; k < RF_MAX_FAKES; k++)
+                if (s_st.fakes[k].last_ms < (uint64_t)r->last && (slot < 0 || s_st.fakes[k].last_ms < s_st.fakes[slot].last_ms)) slot = k;
+        }
+        fakes++;
+        if (slot < 0) continue;
+        rf_fake_t *f = &s_st.fakes[slot];
+        memcpy(f->mac, r->mac, 6);
+        f->channel = r->channel; f->rssi = r->rssi; f->names = r->most;
+        snprintf(f->name[0], sizeof(f->name[0]), "%s", r->name[0]);
+        snprintf(f->name[1], sizeof(f->name[1]), "%s", r->name[1]);
+        f->last_ms = r->last;
+    }
+    if (s_st.sim_mode == SIM_EVIL_TWIN && fakes == 0) {
+        static const uint8_t pm[6] = { 0x02, 0x13, 0x37, 0x6E, 0x3F, 0x01 };
+        memcpy(s_st.fakes[0].mac, pm, 6);
+        s_st.fakes[0].channel = 6; s_st.fakes[0].rssi = -58; s_st.fakes[0].names = 7;
+        snprintf(s_st.fakes[0].name[0], 21, "attwifi");
+        snprintf(s_st.fakes[0].name[1], 21, "Starbucks WiFi");
+        s_st.fakes[0].last_ms = now;
+        fakes = 1;
     }
 
     if (s_st.sim_mode != SIM_NONE && now > s_sim_until_ms) s_st.sim_mode = SIM_NONE;
@@ -345,7 +432,9 @@ static void evaluate_scales_locked(uint64_t now)
     if (s_st.deauth_pps >= 8)  score += 42;
     if (s_st.jam_channels >= 6)score += 40;
     if (s_st.csi_breach)       score += 38;
+    if (fakes > 0)             score += 40;
     if (shadow)                score += 26;
+    if (emergency)             score += 30;
     if (bdron > 0)             score += 18;
     if (cams > 0)              score += 18;
     if (score > 100) score = 100;
@@ -365,18 +454,23 @@ static void evaluate_scales_locked(uint64_t now)
     s_st.ble_trackers = btag;
     s_st.ble_drones   = bdron;
     s_st.cam_suspects = cams;
+    s_st.fake_aps     = fakes;
     s_st.threat_score = (uint8_t)score;
     s_st.scales_tilt  = (int8_t)tilt;
     strncpy(s_st.flagged_ssid, top_ssid, 32);
 
     if (anom > 0) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "!! EVIL TWIN DOWNGRADE: %s !!", top_ssid[0] ? top_ssid : "ROGUE-AP");
+    } else if (fakes > 0) {
+        snprintf(s_st.chyron, sizeof(s_st.chyron), "!! FAKE AP: ONE RADIO, %u NAMES !!", s_st.fakes[0].names);
     } else if (s_st.deauth_pps >= 8) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "!! DEAUTH STORM: %u PKT/S !!", s_st.deauth_pps);
     } else if (s_st.jam_channels >= 6) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "!! 2.4GHz JAMMING: %u/16 CH !!", s_st.jam_channels);
     } else if (s_st.csi_breach) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "!! TOMB GUARD CSI BREACH #%u !!", s_st.csi_breaches);
+    } else if (emergency) {
+        snprintf(s_st.chyron, sizeof(s_st.chyron), "!! DRONE EMERGENCY BROADCAST !!");
     } else if (shadow) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "WARN: %u PERSISTENT BLE TRACKER(S)", btag);
     } else {
@@ -528,7 +622,7 @@ static void rf_task(void *arg)
         /* 1. Dual-band Wi-Fi scan in Sentinel Mode (or on-demand) */
         bool do_scan = false;
         if (s_scan_req) { s_scan_req = false; do_scan = true; }
-        else if (!s_st.ap_running && (tick % 7) == 2) { do_scan = true; }
+        else if (!s_st.ap_running && (tick % 7) == 2 && !(s_st.focus_on && s_st.focus_is_ap)) { do_scan = true; }
 
         if (do_scan && xSemaphoreTake(s_radio_mtx, pdMS_TO_TICKS(80)) == pdTRUE) {
             if (s_st.ap_running) {
@@ -538,6 +632,18 @@ static void rf_task(void *arg)
             } else {
                 run_scan_locked(now);
             }
+            xSemaphoreGive(s_radio_mtx);
+        }
+
+        /* 1b. Between scans: sit on the Signal Finder AP's channel, or rotate the 2.4 GHz
+         *     listen channel so deauths, fake APs, cameras and Wi-Fi Remote ID are heard on
+         *     every channel (not while the CSI tripwire is locked onto one AP). */
+        if (!s_st.ap_running && xSemaphoreTake(s_radio_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
+            static const uint8_t HOP[] = { 1, 6, 11, 2, 7, 12, 3, 8, 13, 4, 9, 5, 10 };
+            if (s_st.focus_on && s_st.focus_is_ap && s_st.focus_channel)
+                esp_wifi_set_channel(s_st.focus_channel, WIFI_SECOND_CHAN_NONE);
+            else if (!s_st.csi_armed)
+                esp_wifi_set_channel(HOP[s_hop++ % sizeof(HOP)], WIFI_SECOND_CHAN_NONE);
             xSemaphoreGive(s_radio_mtx);
         }
 
@@ -705,8 +811,22 @@ void rf_scales_set_sim(rf_sim_t sim)
     if (sim == SIM_AIRTAG_DRONE) {
         uint8_t m1[6] = {0xFA,0x12,0xAA,0x31,0x9B,0x01};
         uint8_t m2[6] = {0xD4,0xFF,0x34,0x11,0x22,0x88};
-        for (int i = 0; i < 4; i++) rf_scales_ingest_ble(m1, 0xA17A6001, BLE_AIRTAG, -52, "AIRTAG");
-        rf_scales_ingest_ble(m2, 0xD801E001, BLE_DRONE_RID, -62, "DRONE-RID");
+        for (int i = 0; i < 4; i++) rf_scales_ingest_ble(m1, 0xA17A6001, BLE_AIRTAG, -52, "AirTag", true, true);
+        rf_scales_ingest_ble(m2, 0xD801E001, BLE_DRONE_RID, -62, "Drone RID", false, false);
+        /* a decoded drone: Basic ID, airborne Location, Self ID */
+        uint8_t msg[RD_RID_SIZE] = { 0x02, 0x12 };
+        memcpy(msg + 2, "SIM-1581F5FHC", 13);
+        rf_scales_ingest_drone(m2, -62, 0, msg);
+        memset(msg, 0, sizeof(msg));
+        msg[0] = 0x12; msg[1] = 0x20; msg[2] = 120; msg[3] = 36;
+        const int32_t lat = 377749000, lon = -1224194000;
+        for (int i = 0; i < 4; i++) { msg[5 + i] = (uint8_t)((uint32_t)lat >> (8 * i)); msg[9 + i] = (uint8_t)((uint32_t)lon >> (8 * i)); }
+        msg[15] = 0x40; msg[16] = 0x09;  /* 2368 -> 184 m */
+        msg[17] = 0xF0; msg[18] = 0x08;  /* 2288 -> 144 m */
+        rf_scales_ingest_drone(m2, -62, 0, msg);
+        memset(msg, 0, sizeof(msg));
+        msg[0] = 0x32; memcpy(msg + 2, "SIM: roof survey", 16);
+        rf_scales_ingest_drone(m2, -62, 0, msg);
     }
 }
 
@@ -750,10 +870,9 @@ void rf_scales_set_sd_info(bool mounted, uint32_t records)
     }
 }
 
-void rf_scales_ingest_ble(const uint8_t mac[6], uint32_t fp, ble_kind_t kind,
-                          int8_t rssi, const char *label)
+static void ingest_ble_locked(const uint8_t mac[6], uint32_t fp, ble_kind_t kind, int8_t rssi,
+                              const char *label, bool rand_addr, bool away, uint8_t via)
 {
-    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(10)) != pdTRUE) return;
     uint64_t now = now_ms();
     int slot = -1;
     for (int i = 0; i < RF_MAX_BLE; i++) {
@@ -774,10 +893,78 @@ void rf_scales_ingest_ble(const uint8_t mac[6], uint32_t fp, ble_kind_t kind,
         s_st.ble[slot].angle_deg = (uint16_t)(((mac[4] * 37U) + (mac[5] * 13U) + (fp & 0xFF)) % 360U);
     }
     rf_ble_t *t = &s_st.ble[slot];
+    /* a rotating tracker keeps its slot via fp: follow its newest address */
+    memcpy(t->mac, mac, 6);
     t->kind = kind;
     t->rssi = (t->seen == 0) ? rssi : (int8_t)((t->rssi * 3 + rssi) / 4);
     t->seen++;
     t->last_ms = now;
-    if (label && label[0]) strncpy(t->label, label, sizeof(t->label) - 1);
+    t->rand_addr = rand_addr;
+    t->away = away;
+    t->via = via;
+    if (label && label[0]) snprintf(t->label, sizeof(t->label), "%s", label);
+
+    /* Signal Finder on a Bluetooth device (or a camera found over Wi-Fi) */
+    if (s_st.focus_on && !s_st.focus_is_ap && memcmp(s_st.focus_mac, mac, 6) == 0) {
+        s_st.focus_rssi = rssi;
+        s_st.focus_hits++;
+        s_st.focus_ms = now;
+    }
+}
+
+void rf_scales_ingest_ble(const uint8_t mac[6], uint32_t fp, ble_kind_t kind,
+                          int8_t rssi, const char *label, bool rand_addr, bool away)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(10)) != pdTRUE) return;
+    ingest_ble_locked(mac, fp, kind, rssi, label, rand_addr, away, 0);
+    xSemaphoreGive(s_mtx);
+}
+
+static void ingest_drone_locked(const uint8_t mac[6], int8_t rssi, uint8_t via, const uint8_t *msg)
+{
+    int slot = -1, free_slot = -1, oldest = 0;
+    for (int i = 0; i < RF_MAX_DRONES; i++) {
+        rd_drone_t *d = &s_st.drones[i];
+        if (d->last_ms && memcmp(d->mac, mac, 6) == 0) { slot = i; break; }
+        if (!d->last_ms && free_slot < 0) free_slot = i;
+        if (d->last_ms < s_st.drones[oldest].last_ms) oldest = i;
+    }
+    if (slot < 0) {
+        slot = free_slot >= 0 ? free_slot : oldest;
+        rd_drone_clear(&s_st.drones[slot]);
+        memcpy(s_st.drones[slot].mac, mac, 6);
+    }
+    rd_drone_t *d = &s_st.drones[slot];
+    rd_remote_id(d, msg);
+    d->rssi = (d->last_ms == 0) ? rssi : (int8_t)((d->rssi * 3 + rssi) / 4);
+    d->via = via;
+    d->last_ms = now_ms();
+}
+
+void rf_scales_ingest_drone(const uint8_t mac[6], int8_t rssi, uint8_t via, const uint8_t *msg)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(10)) != pdTRUE) return;
+    ingest_drone_locked(mac, rssi, via, msg);
+    xSemaphoreGive(s_mtx);
+}
+
+void rf_scales_set_focus(const uint8_t mac[6], bool is_ap, uint8_t channel)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(40)) != pdTRUE) return;
+    memcpy(s_st.focus_mac, mac, 6);
+    s_st.focus_is_ap = is_ap;
+    s_st.focus_channel = channel;
+    s_st.focus_rssi = -100;
+    s_st.focus_hits = 0;
+    s_st.focus_ms = 0;
+    s_st.focus_on = true;
+    xSemaphoreGive(s_mtx);
+    if (s_rf_task) xTaskNotifyGive(s_rf_task);
+}
+
+void rf_scales_clear_focus(void)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(40)) != pdTRUE) return;
+    s_st.focus_on = false;
     xSemaphoreGive(s_mtx);
 }
