@@ -90,5 +90,6 @@ int main(void){
   go(3,0); save("40_mesh_chat");
   go(3,1); save("41_nodes");
   go(4,0); save("50_system");
+  now_ms += 6*60*1000; save("60_screensaver");   /* 6 min idle: default timeout is 5 */
   return 0;
 }

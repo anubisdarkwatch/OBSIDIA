@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "esp_timer.h"
+#include "nvs.h"
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -1398,7 +1399,13 @@ static void draw_lora_nodes(const rf_state_t *rf, const lora_state_t *lr)
 /* =========================================================================
  * SYSTEM MENU — brand header + selectable settings rows
  * ========================================================================= */
-typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
+/* screensaver timeout choices (used by the SYSTEM row and the idle check below) */
+static const uint8_t  SS_MINUTES[] = { 0, 1, 2, 5, 10 };
+#define SS_COUNT ((int)(sizeof(SS_MINUTES) / sizeof(SS_MINUTES[0])))
+static uint8_t  s_ss_idx = 3;            /* default 5 min */
+static void ss_cycle(int dir);
+
+typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH, SYS_SAVER, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
 #define SYS_ROW_Y0   112
 #define SYS_ROW_H    30
 #define SYS_ROWS_VIS 4
@@ -1456,6 +1463,13 @@ static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, 
         else snprintf(sub, sn, "NOT NEEDED ON THIS BOARD");
         snprintf(val, vn, "%s", input_hal_has_resistive_touch() ? "RUN" : "--");
         *col = OB_EMERALD;
+        break;
+    case SYS_SAVER:
+        *title = "SCREENSAVER";
+        snprintf(sub, sn, "LOGO + GLYPH RAIN WHEN IDLE");
+        if (SS_MINUTES[s_ss_idx]) snprintf(val, vn, "%u MIN", (unsigned)SS_MINUTES[s_ss_idx]);
+        else snprintf(val, vn, "OFF");
+        *col = OB_VIOLET;
         break;
     case SYS_CSI:
         *title = "CSI SENSITIVITY";
@@ -1580,6 +1594,9 @@ static void sys_activate(sys_row_t r, int dir, uint32_t now_ms)
     case SYS_TOUCH:
         if (input_hal_has_resistive_touch()) obsidia_ui_touch_calibrate(true);
         break;
+    case SYS_SAVER:
+        ss_cycle(dir);
+        break;
     case SYS_CSI: {
         int v = (int)g_cfg.csi_sensitivity + (dir < 0 ? -1 : 1);
         if (v > 10) v = (dir == 0) ? 1 : 10;
@@ -1650,8 +1667,57 @@ static void render_cb(void *arg)
     }
 }
 
+/* ---- screensaver: logo over glyph rain after a stretch with no input ---- */
+static bool     s_ss_on = false;
+static uint32_t s_last_input_ms = 0;
+
+static void ss_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READONLY, &h) != ESP_OK) return;
+    uint8_t v;
+    if (nvs_get_u8(h, "ssaver", &v) == ESP_OK && v < SS_COUNT) s_ss_idx = v;
+    nvs_close(h);
+}
+
+static void ss_cycle(int dir)
+{
+    s_ss_idx = (uint8_t)((s_ss_idx + (dir < 0 ? SS_COUNT - 1 : 1)) % SS_COUNT);
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "ssaver", s_ss_idx);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+}
+
+static void ss_cb(void *arg)
+{
+    uint32_t now_ms = *(const uint32_t *)arg;
+    gfx_clear(OB_BG);
+    draw_hieroglyph_rain(now_ms, OB_GOLD, false);
+    /* slow sideways drift so the same pixels are not lit for hours */
+    float ph = (float)(now_ms % 60000U) / 60000.0f * 6.2831853f;
+    int span = (SCREEN_W - OBSIDIA_SPLASH_W) / 2;
+    int x = span + (int)(sinf(ph) * (float)(span > 24 ? 24 : span));
+    int y = 2 + (int)(sinf(ph * 2.0f) * 2.0f);
+    gfx_blit_scan(x, y, OBSIDIA_SPLASH_W, OBSIDIA_SPLASH_H, obsidia_splash_rgb, OBSIDIA_SPLASH_H, 0);
+    int cx = x + OBSIDIA_SPLASH_W / 2;
+    gfx_rtext_center(cx + 1, 173, "OBSIDIA", OB_CRIMSON, RFONT_LG);
+    gfx_rtext_center(cx,     172, "OBSIDIA", OB_TEXT, RFONT_LG);
+    uint8_t pulse = (uint8_t)(128 + 127 * sinf((float)(now_ms % 2400U) / 2400.0f * 6.2831853f));
+    gfx_rtext_center(cx, 204, "TOUCH OR PRESS ANY KEY", gfx_lerp_col(OB_BG, OB_GOLD, pulse), RFONT_SM);
+}
+
+static void ss_wake(void)
+{
+    s_ss_on = false;
+    gfx_set_backlight(g_cfg.brightness);
+}
+
 void obsidia_ui_init(void)
 {
+    ss_load();
     s_lvl = LVL_HOME;
     s_pil = PIL_BLUE;
     s_tool = 0;
@@ -1969,6 +2035,8 @@ void obsidia_ui_handle_input(const input_event_t *ev)
 {
     if (!ev) return;
     uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+    s_last_input_ms = now_ms;
+    if (s_ss_on) { ss_wake(); return; }   /* the waking tap or press does nothing else */
 
     if (ev->type == IN_KEY && in_chat()) {
         char k = ev->key;
@@ -2095,6 +2163,17 @@ void obsidia_ui_handle_input(const input_event_t *ev)
 void obsidia_ui_render(const rf_state_t *rf, const freq_state_t *fq,
                        const lora_state_t *lr, uint32_t now_ms)
 {
+    uint32_t ss_ms = (uint32_t)SS_MINUTES[s_ss_idx] * 60000U;
+    if (!s_ss_on && ss_ms && now_ms - s_last_input_ms >= ss_ms) {
+        s_ss_on = true;
+        uint8_t dim = (uint8_t)(g_cfg.brightness / 2);
+        gfx_set_backlight(dim < 15 ? 15 : dim);
+    }
+    if (s_ss_on) {
+        find_sample(rf);
+        gfx_render_frame(ss_cb, &now_ms);
+        return;
+    }
     render_ctx_t ctx = { rf, fq, lr, now_ms };
     find_sample(rf);
     gfx_render_frame(render_cb, &ctx);
