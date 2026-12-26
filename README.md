@@ -2,6 +2,8 @@
 
 > **Cyber-Hacker Pocket & Booth OS** — Blue Team Anti-Surveillance · Red Team Recon · DJ / Audio DSP · Dual-Mode LoRa Mesh (**Meshtastic + MeshCore**)
 
+<p align="center"><a href="https://anubisdarkwatch.github.io/OBSIDIA/"><b>⚡ Flash it in your browser: anubisdarkwatch.github.io/OBSIDIA ⚡</b></a><br><sub>One click, no install: Chrome or Edge on desktop, USB cable, pick your board. The page also explains every mode.</sub></p>
+
 OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built around a **2-level Carousel UI**, custom **Chakra Petch** anti-aliased typography, sculpted **Nano Banana** 3D medallions, and a live 30/60 FPS **Egyptian Hieroglyph Matrix Rain** backdrop.
 
 ---
@@ -81,6 +83,10 @@ Turn on **WEB DECK AP** in SYSTEM (hold the button on compact boards). The board
 The deck shows threat score, audio engine, LoRa chat (send from the phone), LoRa nodes, the BLE watchlist and the Wi-Fi AP table, plus remote buttons and a phone-mic audio bridge. JSON is at `/api/state`; commands are `GET /api/cmd?…` and `GET /api/lora?t=<text>`.
 
 ---
+
+## Web Flasher (easiest)
+
+Open **[anubisdarkwatch.github.io/OBSIDIA](https://anubisdarkwatch.github.io/OBSIDIA/)** in Chrome or Edge, plug the board in over USB, pick it from the list and press **Install**. Nothing to download or build. To build it yourself, use the steps below.
 
 ## Quick Build & Flash (ESP-IDF v6.1)
 
