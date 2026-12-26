@@ -1402,6 +1402,11 @@ typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH,
 #define SYS_ROW_Y0   112
 #define SYS_ROW_H    30
 #define SYS_ROWS_VIS 4
+#define SYS_ARROW_X    (SCREEN_W - 50)
+#define SYS_ARROW_W    34
+#define SYS_ARROW_H    30
+#define SYS_ARROW_UP_Y 38
+#define SYS_ARROW_DN_Y 72
 
 static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, char *sub, size_t sn,
                          char *val, size_t vn, uint16_t *col)
@@ -1487,15 +1492,31 @@ static void draw_system(const rf_state_t *rf, const lora_state_t *lr)
     gfx_rtext(88, 40, "OBSIDIA", OB_TEXT, RFONT_LG);
     char bver[40];
     snprintf(bver, sizeof(bver), "%s // %s", OBSIDIA_VERSION, BOARD_NAME);
-    gfx_rtext(88, 66, bver, OB_GOLD, RFONT_SM);
+    char fitb[48];
+    fit_text(fitb, sizeof(fitb), bver, SYS_ARROW_X - 94, RFONT_SM);
+    gfx_rtext(88, 66, fitb, OB_GOLD, RFONT_SM);
     char up[48];
     uint32_t upt = rf ? rf->uptime_sec : 0;
     snprintf(up, sizeof(up), "UP %luh%02lum // SD:%s // LORA:%s",
              (unsigned long)(upt / 3600), (unsigned long)((upt / 60) % 60),
              (rf && rf->sd_mounted) ? "OK" : "--", (lr && lr->hw_present) ? "OK" : "--");
-    gfx_rtext(88, 84, up, OB_MUTED, RFONT_SM);
+    char fitu[48];
+    fit_text(fitu, sizeof(fitu), up, SYS_ARROW_X - 94, RFONT_SM);
+    gfx_rtext(88, 84, fitu, OB_MUTED, RFONT_SM);
 
     int top = sys_first_visible();
+    /* touch scroll buttons for the settings list */
+    for (int b = 0; b < 2; b++) {
+        bool can = b == 0 ? top > 0 : top + SYS_ROWS_VIS < SYS_COUNT;
+        int by = b == 0 ? SYS_ARROW_UP_Y : SYS_ARROW_DN_Y;
+        uint16_t c = can ? OB_CRIMSON : OB_BDR_DIM;
+        gfx_fill_round_rect_aa(SYS_ARROW_X, by, SYS_ARROW_W, SYS_ARROW_H, 7, OB_SURF2, 255);
+        gfx_round_rect_aa(SYS_ARROW_X, by, SYS_ARROW_W, SYS_ARROW_H, 7, c);
+        int cx = SYS_ARROW_X + SYS_ARROW_W / 2, cy = by + SYS_ARROW_H / 2;
+        int d = b == 0 ? -1 : 1;
+        gfx_thick_line(cx - 7, cy - 3 * d, cx, cy + 4 * d, can ? OB_TEXT : OB_BDR_DIM);
+        gfx_thick_line(cx, cy + 4 * d, cx + 7, cy - 3 * d, can ? OB_TEXT : OB_BDR_DIM);
+    }
     for (int i = 0; i < SYS_ROWS_VIS; i++) {
         sys_row_t r = (sys_row_t)(top + i);
         int y = SYS_ROW_Y0 + i * SYS_ROW_H;
@@ -2005,6 +2026,18 @@ void obsidia_ui_handle_input(const input_event_t *ev)
             return;  /* tapping the message list does nothing (no accidental mode cycling) */
         }
         if (s_pil == PIL_SYSTEM) {
+            if (x >= SYS_ARROW_X - 6 && y >= SYS_ARROW_UP_Y - 4 && y < SYS_ROW_Y0) {
+                int top = sys_first_visible();
+                if (y < SYS_ARROW_DN_Y - 2) {             /* up: select the row above the view */
+                    int sel = (s_sys_sel < top ? s_sys_sel : top) - 1;
+                    s_sys_sel = sel < 0 ? 0 : sel;
+                } else {                                   /* down: the row below the view */
+                    int bottom = top + SYS_ROWS_VIS - 1;
+                    int sel = (s_sys_sel > bottom ? s_sys_sel : bottom) + 1;
+                    s_sys_sel = sel >= SYS_COUNT ? SYS_COUNT - 1 : sel;
+                }
+                return;
+            }
             if (y >= SYS_ROW_Y0 && y < SYS_ROW_Y0 + SYS_ROWS_VIS * SYS_ROW_H) {
                 int row = sys_first_visible() + (y - SYS_ROW_Y0) / SYS_ROW_H;
                 if (row >= 0 && row < SYS_COUNT) {
