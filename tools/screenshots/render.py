@@ -67,7 +67,7 @@ def main():
         (tmp / "gfx_host.c").write_text(host_gfx())
         (tmp / "freq_helpers.c").write_text(freq_helpers())
         exe = tmp / "shot"
-        subprocess.run(["gcc", "-O1", "-w", "-I", str(HERE / "stub"), "-I", str(MAIN),
+        subprocess.run(["gcc", "-O1", "-w", "-DOBSIDIA_SHOT_ALL_TOOLS", "-I", str(HERE / "stub"), "-I", str(MAIN),
                         str(HERE / "main.c"), str(HERE / "stubs.c"), str(tmp / "freq_helpers.c"),
                         str(tmp / "gfx_host.c"), str(MAIN / "obsidia_ui.c"),
                         str(MAIN / "oui_makers.c"), str(MAIN / "rf_decode.c"), "-lm", "-o", str(exe)],

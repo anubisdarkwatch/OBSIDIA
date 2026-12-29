@@ -15,6 +15,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -38,6 +39,18 @@ static char              s_ap_pass[20] = "obsidia-0000";
 static rd_roster_t       s_roster;           /* fake-AP watch: radios and the names they use */
 static uint8_t           s_hop = 0;          /* 2.4 GHz listen-channel rotation between scans */
 
+/* rd_grade() takes wifi_auth_mode_t numbers: keep them in step with ESP-IDF */
+_Static_assert(WIFI_AUTH_WPA_PSK == 2 && WIFI_AUTH_WPA_WPA2_PSK == 4 && WIFI_AUTH_WPA3_PSK == 6 &&
+               WIFI_AUTH_WPA2_WPA3_PSK == 7 && WIFI_AUTH_OWE == 9 && WIFI_AUTH_DPP == 13 &&
+               WIFI_AUTH_WPA3_ENTERPRISE == 14 && WIFI_AUTH_WPA_ENTERPRISE == 16, "rd_grade numbering");
+
+/* Home Guard: the saved network, and findings waiting for a second survey */
+#define HG_PENDING 8
+typedef struct { uint8_t mac[6], kind; uint8_t hits; uint32_t scan; } hg_pending_t;
+static rd_home_t    s_home;
+static hg_pending_t s_hg_pend[HG_PENDING];
+static uint32_t     s_scan_no = 0;
+
 static void ingest_ble_locked(const uint8_t mac[6], uint32_t fp, ble_kind_t kind, int8_t rssi,
                               const char *label, bool rand_addr, bool away, uint8_t via);
 static void ingest_drone_locked(const uint8_t mac[6], int8_t rssi, uint8_t via, const uint8_t *msg);
@@ -47,6 +60,16 @@ static SemaphoreHandle_t s_ed_sem = NULL;
 static bool              s_i154_ok = false;
 static volatile int8_t   s_last_ed = -95;
 static float             s_ed_base[RF_ED_CHANNELS];
+/* Frames heard while listening: the ISR copies the start of each, rf_task reads them */
+#define I154_SLOTS 16
+typedef struct { uint8_t size, bytes[24]; int8_t rssi; } i154_heard_t;
+static i154_heard_t      s_i154_ring[I154_SLOTS];
+static volatile uint32_t s_i154_head = 0, s_i154_tail = 0, s_i154_frames = 0;
+static uint8_t           s_i154_ch = 0;
+/* Networks with the short addresses heard in each (only the count is shown) */
+#define MESH_SRC 24
+typedef struct { rf_mesh_t m; uint8_t nsrc; uint16_t src[MESH_SRC]; } mesh_entry_t;
+static mesh_entry_t      s_mesh[RF_MAX_MESH];
 #endif
 
 /* CSI state */
@@ -165,9 +188,17 @@ static void promisc_cb(void *buf, wifi_promiscuous_pkt_type_t type)
     if (type == WIFI_PKT_MGMT && len >= 26) {
         uint8_t sub = (p[0] >> 4) & 0x0F;
         if (sub == 0x0C || sub == 0x0A) {
-            /* Deauth / Disassoc */
+            /* Deauth / Disassoc: count it, and keep who, where and why */
             s_deauth_win++;
             s_st.deauth_total++;
+            rd_kick_t k;
+            if (rd_kick(p, len, &k)) {
+                memmove(&s_st.kicks[1], &s_st.kicks[0], sizeof(rf_kick_t) * (RF_MAX_KICKS - 1));
+                rf_kick_t *e = &s_st.kicks[0];
+                memcpy(e->to, k.to, 6); memcpy(e->from, k.from, 6); memcpy(e->bssid, k.bssid, 6);
+                e->reason = k.reason; e->disassoc = k.disassoc;
+                e->channel = ch; e->rssi = rssi; e->ms = now_ms();
+            }
         } else if (sub == 0x04 && len >= 28) {
             /* 802.11 Probe Request (DUAT OSINT Sniffer): IE 0 at offset 24 */
             if (p[24] == 0x00) {
@@ -263,8 +294,63 @@ static void IRAM_ATTR i154_ed_cb(int8_t power)
 }
 static void IRAM_ATTR i154_rx_cb(uint8_t *frame, esp_ieee802154_frame_info_t *info)
 {
-    (void)info;
-    if (frame) esp_ieee802154_receive_handle_done(frame);
+    if (!frame) return;
+    s_i154_frames++;
+    if (s_i154_head - s_i154_tail < I154_SLOTS) {
+        i154_heard_t *h = &s_i154_ring[s_i154_head % I154_SLOTS];
+        int n = frame[0] > 2 ? frame[0] - 2 : 0;   /* frame[0] counts the two checksum bytes */
+        if (n > 24) n = 24;
+        for (int i = 0; i < n; i++) h->bytes[i] = frame[1 + i];
+        h->size = (uint8_t)n;
+        h->rssi = info ? info->rssi : -100;
+        s_i154_head++;
+    }
+    esp_ieee802154_receive_handle_done(frame);
+}
+
+/* rf_task, with s_mtx held: file the frames the ISR kept */
+static void mesh_drain_locked(uint8_t channel, uint64_t now)
+{
+    while (s_i154_tail != s_i154_head) {
+        i154_heard_t h = s_i154_ring[s_i154_tail % I154_SLOTS];
+        s_i154_tail++;
+        rd_mesh_t m;
+        if (!rd_mesh154(h.bytes, h.size, &m)) continue;
+        int slot = -1, oldest = 0;
+        for (int i = 0; i < RF_MAX_MESH; i++) {
+            if (s_mesh[i].m.last_ms && s_mesh[i].m.pan == m.pan && s_mesh[i].m.channel == channel) { slot = i; break; }
+            if (!s_mesh[i].m.last_ms) { if (slot < 0 || s_mesh[slot].m.last_ms) slot = i; }
+            if (s_mesh[i].m.last_ms < s_mesh[oldest].m.last_ms) oldest = i;
+        }
+        if (slot < 0) slot = oldest;
+        mesh_entry_t *e = &s_mesh[slot];
+        if (!e->m.last_ms || e->m.pan != m.pan || e->m.channel != channel) {
+            memset(e, 0, sizeof(*e));
+            e->m.pan = m.pan; e->m.channel = channel; e->m.rssi = h.rssi;
+        }
+        e->m.rssi = (int8_t)((e->m.rssi * 3 + h.rssi) / 4);
+        if (m.thread) e->m.thread = true;
+        e->m.frames++;
+        e->m.last_ms = now;
+        if (m.source != 0xFFFF) {
+            bool known = false;
+            for (int i = 0; i < e->nsrc; i++) if (e->src[i] == m.source) { known = true; break; }
+            if (!known && e->nsrc < MESH_SRC) e->src[e->nsrc++] = m.source;
+        }
+        e->m.devices = e->nsrc;
+    }
+    /* publish, newest first; forget networks silent for five minutes */
+    int n = 0;
+    memset(s_st.meshes, 0, sizeof(s_st.meshes));
+    for (int i = 0; i < RF_MAX_MESH; i++) {
+        if (s_mesh[i].m.last_ms && now - s_mesh[i].m.last_ms > 300000ULL) memset(&s_mesh[i], 0, sizeof(s_mesh[i]));
+        if (!s_mesh[i].m.last_ms) continue;
+        int j = n++;
+        while (j > 0 && s_st.meshes[j - 1].last_ms < s_mesh[i].m.last_ms) { s_st.meshes[j] = s_st.meshes[j - 1]; j--; }
+        s_st.meshes[j] = s_mesh[i].m;
+    }
+    s_st.mesh_count = (uint8_t)n;
+    s_st.mesh_frames = s_i154_frames;
 }
 #endif
 
@@ -317,6 +403,8 @@ static void upsert_ap_locked(const wifi_ap_record_t *r, uint64_t now)
     e->band     = band;
     e->rssi     = r->rssi;
     e->auth_lvl = alvl;
+    e->auth_mode = (uint8_t)r->authmode;
+    e->wps      = r->wps != 0;
     e->is_wifi6 = (r->phy_11ax != 0);
     e->flag_cam = is_cam_oui(r->bssid) && (e->ssid[0] == '\0' || r->rssi > -72);
     e->last_ms  = now;
@@ -420,7 +508,13 @@ static void evaluate_scales_locked(uint64_t now)
     if (s_st.sim_mode != SIM_NONE && now > s_sim_until_ms) s_st.sim_mode = SIM_NONE;
     switch (s_st.sim_mode) {
         case SIM_EVIL_TWIN:    anom = anom ? anom : 1; pairs = pairs ? pairs : 2; strncpy(top_ssid, "CORP-GUEST-5G", 32); break;
-        case SIM_DEAUTH_STORM: s_st.deauth_pps = 38; break;
+        case SIM_DEAUTH_STORM: {
+            static const uint8_t vb[6] = { 0x02, 0x5A, 0x11, 0xD3, 0x40, 0x07 }, vt[6] = { 0x6E, 0x12, 0x9C, 0x44, 0x01, 0xB2 };
+            s_st.deauth_pps = 38; s_st.deauth_10s = 380;
+            memcpy(s_st.kicks[0].bssid, vb, 6); memcpy(s_st.kicks[0].from, vb, 6); memcpy(s_st.kicks[0].to, vt, 6);
+            s_st.kicks[0].reason = 7; s_st.kicks[0].channel = 6; s_st.kicks[0].rssi = -61; s_st.kicks[0].ms = now;
+            break;
+        }
         case SIM_AIRTAG_DRONE: btag = btag ? btag : 2; bdron = bdron ? bdron : 1; shadow = true; break;
         case SIM_CSI_BREACH:   s_st.csi_armed = true; s_st.csi_breach = true; s_st.csi_motion = 86; break;
         case SIM_24G_JAMMER:   s_st.jam_channels = 12; break;
@@ -433,6 +527,7 @@ static void evaluate_scales_locked(uint64_t now)
     if (s_st.jam_channels >= 6)score += 40;
     if (s_st.csi_breach)       score += 38;
     if (fakes > 0)             score += 40;
+    if (s_st.hg_count > 0)     score += 35;
     if (shadow)                score += 26;
     if (emergency)             score += 30;
     if (bdron > 0)             score += 18;
@@ -461,6 +556,10 @@ static void evaluate_scales_locked(uint64_t now)
 
     if (anom > 0) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "!! EVIL TWIN DOWNGRADE: %s !!", top_ssid[0] ? top_ssid : "ROGUE-AP");
+    } else if (s_st.hg_count > 0) {
+        snprintf(s_st.chyron, sizeof(s_st.chyron), "!! HOME GUARD: %s !!",
+                 s_st.hg[0].kind == HG_STRANGER ? "UNKNOWN RADIO USES YOUR NAME" :
+                 s_st.hg[0].kind == HG_WEAKER ? "HOME SECURITY GOT WEAKER" : "WPS SWITCHED ON AT HOME");
     } else if (fakes > 0) {
         snprintf(s_st.chyron, sizeof(s_st.chyron), "!! FAKE AP: ONE RADIO, %u NAMES !!", s_st.fakes[0].names);
     } else if (s_st.deauth_pps >= 8) {
@@ -562,6 +661,97 @@ static void apply_radio_locked(bool ap_mode)
     }
 }
 
+/* ---- Home Guard ---- */
+static void home_publish_locked(void)
+{
+    snprintf(s_st.home_ssid, sizeof(s_st.home_ssid), "%s", s_home.name);
+    s_st.home_radios = s_home.count;
+}
+
+static void home_save(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READWRITE, &h) != ESP_OK) return;
+    if (s_home.name[0]) nvs_set_blob(h, "hguard", &s_home, sizeof(s_home));
+    else nvs_erase_key(h, "hguard");
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void home_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("anubis_sos", NVS_READONLY, &h) != ESP_OK) return;
+    rd_home_t t;
+    size_t len = sizeof(t);
+    if (nvs_get_blob(h, "hguard", &t, &len) == ESP_OK && len == sizeof(t) && t.version == 1 &&
+        t.count <= RD_HOME_RADIOS) {
+        t.name[32] = '\0';
+        s_home = t;
+    }
+    nvs_close(h);
+}
+
+static void hg_drop_locked(int i)
+{
+    memmove(&s_st.hg[i], &s_st.hg[i + 1], sizeof(rf_hg_warn_t) * (RF_MAX_HG_WARN - 1 - i));
+    memset(&s_st.hg[RF_MAX_HG_WARN - 1], 0, sizeof(rf_hg_warn_t));
+    s_st.hg_count--;
+}
+
+/* Compares one survey with home. A change has to show up in two surveys in a row. */
+static void home_check_locked(const wifi_ap_record_t *recs, int n, uint64_t now)
+{
+    if (!s_home.name[0]) return;
+    s_scan_no++;
+    s_st.home_checks++;
+    for (int i = 0; i < n; i++) {
+        const wifi_ap_record_t *r = &recs[i];
+        rd_sight_t sg = rd_home_judge(&s_home, (const char *)r->ssid, r->bssid, r->authmode, r->wps != 0);
+        if (sg == RD_SIGHT_OTHER || sg == RD_SIGHT_FINE) continue;
+        uint8_t kind = (sg == RD_SIGHT_STRANGER) ? HG_STRANGER : (sg == RD_SIGHT_WEAKER) ? HG_WEAKER : HG_WPS;
+        int p = -1, free_p = -1;
+        for (int k = 0; k < HG_PENDING; k++) {
+            if (s_hg_pend[k].hits && !memcmp(s_hg_pend[k].mac, r->bssid, 6)) { p = k; break; }
+            if (!s_hg_pend[k].hits || s_scan_no - s_hg_pend[k].scan > 2) free_p = (free_p < 0) ? k : free_p;
+        }
+        if (p < 0) {
+            if (free_p < 0) continue;
+            p = free_p;
+            memcpy(s_hg_pend[p].mac, r->bssid, 6);
+            s_hg_pend[p].hits = 0;
+            s_hg_pend[p].kind = 0;
+            s_hg_pend[p].scan = 0;
+        }
+        hg_pending_t *pd = &s_hg_pend[p];
+        pd->hits = (pd->kind == kind && pd->scan + 1 == s_scan_no) ? (uint8_t)(pd->hits + 1) : 1;
+        pd->kind = kind;
+        pd->scan = s_scan_no;
+        if (pd->hits < 2) continue;
+        /* confirmed: add or refresh the warning */
+        int w = -1;
+        for (int k = 0; k < s_st.hg_count; k++) if (!memcmp(s_st.hg[k].bssid, r->bssid, 6)) { w = k; break; }
+        if (w < 0) {
+            if (s_st.hg_count == RF_MAX_HG_WARN) hg_drop_locked(RF_MAX_HG_WARN - 1);
+            memmove(&s_st.hg[1], &s_st.hg[0], sizeof(rf_hg_warn_t) * (RF_MAX_HG_WARN - 1));
+            w = 0;
+            s_st.hg_count++;
+        }
+        rf_hg_warn_t *e = &s_st.hg[w];
+        int t = rd_home_find(&s_home, r->bssid);
+        e->kind = kind;
+        memcpy(e->bssid, r->bssid, 6);
+        e->channel = r->primary;
+        e->rssi = r->rssi;
+        e->auth = (uint8_t)r->authmode;
+        e->was_auth = (t >= 0) ? s_home.radio[t].auth : 0;
+        e->wps = r->wps != 0;
+        e->ms = now;
+    }
+    /* a warning about a radio gone quiet for ten minutes is dropped */
+    for (int k = s_st.hg_count - 1; k >= 0; k--) if (now - s_st.hg[k].ms > 600000ULL) hg_drop_locked(k);
+}
+
 static void run_scan_locked(uint64_t now)
 {
     wifi_scan_config_t sc = {
@@ -579,6 +769,7 @@ static void run_scan_locked(uint64_t now)
                     xSemaphoreTake(s_mtx, pdMS_TO_TICKS(80)) == pdTRUE) {
                     for (uint16_t i = 0; i < n; i++) {
                         upsert_ap_locked(&recs[i], now);
+                        if (i == n - 1) home_check_locked(recs, n, now);
                         int r = recs[i].rssi;
                         uint8_t lvl = (uint8_t)(r < -95 ? 12 : (r > -30 ? 100 : (r + 95) * 100 / 65));
                         if (recs[i].primary >= 1 && recs[i].primary <= RF_SPEC_2G_BINS) {
@@ -677,8 +868,18 @@ static void rf_task(void *arg)
                     if (d < 8.0f) s_ed_base[ch - 11] = s_ed_base[ch - 11] * 0.96f + (float)v * 0.04f;
                 }
             }
+            /* then listen on one channel for Zigbee / Thread frames: a full round is 16 s */
+            s_i154_ch = (uint8_t)(11 + (tick % 16));
+            esp_ieee802154_set_channel(s_i154_ch);
+            esp_ieee802154_receive();
+            vTaskDelay(pdMS_TO_TICKS(120));
             esp_ieee802154_sleep();
             xSemaphoreGive(s_radio_mtx);
+            if (xSemaphoreTake(s_mtx, pdMS_TO_TICKS(40)) == pdTRUE) {
+                mesh_drain_locked(s_i154_ch, now);
+                s_st.mesh_listen_ch = s_i154_ch;
+                xSemaphoreGive(s_mtx);
+            }
         }
 #endif
 
@@ -686,7 +887,14 @@ static void rf_task(void *arg)
         if (xSemaphoreTake(s_mtx, pdMS_TO_TICKS(60)) == pdTRUE) {
             s_st.uptime_sec = (uint32_t)(now / 1000ULL);
             s_st.deauth_pps = (uint16_t)s_deauth_win;
+            memmove(&s_st.deauth_hist[0], &s_st.deauth_hist[1], RF_DEAUTH_HIST - 1);
+            s_st.deauth_hist[RF_DEAUTH_HIST - 1] = (uint8_t)(s_deauth_win > 255 ? 255 : s_deauth_win);
             s_deauth_win = 0;
+            {
+                uint32_t sum = 0;
+                for (int i = RF_DEAUTH_HIST - 10; i < RF_DEAUTH_HIST; i++) sum += s_st.deauth_hist[i];
+                s_st.deauth_10s = (uint16_t)(sum > 65535 ? 65535 : sum);
+            }
             uint32_t act = s_wifi_win * 2; s_wifi_win = 0;
             if (act > 100) act = 100;
             s_st.rf_activity = (uint8_t)((s_st.rf_activity * 2 + act) / 3);
@@ -739,6 +947,8 @@ esp_err_t rf_scales_init(void)
     memset(&s_st, 0, sizeof(s_st));
     s_st.csi_thresh   = (uint8_t)(80 - g_cfg.csi_sensitivity * 5);
     s_st.reset_reason = (uint8_t)esp_reset_reason();
+    home_load();
+    home_publish_locked();
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -755,8 +965,10 @@ esp_err_t rf_scales_init(void)
     if (esp_ieee802154_event_callback_list_register(cbs) == ESP_OK &&
         esp_ieee802154_enable() == ESP_OK) {
         esp_ieee802154_set_rx_when_idle(false);
+        esp_ieee802154_set_promiscuous(true);      /* hear every network's frames, never ack */
         esp_ieee802154_sleep();
         s_i154_ok = true;
+        s_st.mesh_capable = true;
     }
 #endif
 
@@ -967,4 +1179,61 @@ void rf_scales_clear_focus(void)
     if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(40)) != pdTRUE) return;
     s_st.focus_on = false;
     xSemaphoreGive(s_mtx);
+}
+
+/* ---- Home Guard controls (UI / web task) ---- */
+bool rf_scales_home_set(const uint8_t bssid[6])
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(60)) != pdTRUE) return false;
+    const rf_ap_t *pick = NULL;
+    for (int i = 0; i < RF_MAX_APS; i++)
+        if (s_st.aps[i].last_ms && !memcmp(s_st.aps[i].bssid, bssid, 6)) { pick = &s_st.aps[i]; break; }
+    if (!pick || !pick->ssid[0]) { xSemaphoreGive(s_mtx); return false; }
+    memset(&s_home, 0, sizeof(s_home));
+    s_home.version = 1;
+    snprintf(s_home.name, sizeof(s_home.name), "%s", pick->ssid);
+    rd_home_trust(&s_home, pick->bssid, pick->auth_mode, pick->wps);
+    /* mesh and dual-band routers: radios of the same name with the same kind of protection */
+    char g = rd_grade(pick->auth_mode, false, NULL);
+    for (int i = 0; i < RF_MAX_APS; i++) {
+        const rf_ap_t *a = &s_st.aps[i];
+        if (!a->last_ms || a == pick || strcmp(a->ssid, pick->ssid)) continue;
+        if (rd_grade(a->auth_mode, false, NULL) == g) rd_home_trust(&s_home, a->bssid, a->auth_mode, a->wps);
+    }
+    memset(s_hg_pend, 0, sizeof(s_hg_pend));
+    memset(s_st.hg, 0, sizeof(s_st.hg));
+    s_st.hg_count = 0;
+    s_st.home_checks = 0;
+    home_publish_locked();
+    xSemaphoreGive(s_mtx);
+    home_save();
+    return true;
+}
+
+void rf_scales_home_clear(void)
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(60)) != pdTRUE) return;
+    memset(&s_home, 0, sizeof(s_home));
+    memset(s_hg_pend, 0, sizeof(s_hg_pend));
+    memset(s_st.hg, 0, sizeof(s_st.hg));
+    s_st.hg_count = 0;
+    s_st.home_checks = 0;
+    home_publish_locked();
+    xSemaphoreGive(s_mtx);
+    home_save();
+}
+
+void rf_scales_home_trust(const uint8_t bssid[6])
+{
+    if (!s_mtx || xSemaphoreTake(s_mtx, pdMS_TO_TICKS(60)) != pdTRUE) return;
+    for (int k = 0; k < s_st.hg_count; k++) {
+        if (memcmp(s_st.hg[k].bssid, bssid, 6)) continue;
+        rd_home_trust(&s_home, bssid, s_st.hg[k].auth, s_st.hg[k].wps);
+        hg_drop_locked(k);
+        break;
+    }
+    for (int k = 0; k < HG_PENDING; k++) if (!memcmp(s_hg_pend[k].mac, bssid, 6)) s_hg_pend[k].hits = 0;
+    home_publish_locked();
+    xSemaphoreGive(s_mtx);
+    home_save();
 }

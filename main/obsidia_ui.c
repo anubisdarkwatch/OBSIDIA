@@ -63,11 +63,18 @@ static char        s_toast[48] = {0};
 static int         s_scroll = 0;      /* first visible row of the active tool's list */
 static int         s_sys_sel = 0;     /* highlighted SYSTEM row (trackball / keyboard nav) */
 
+/* ZIGBEE // THREAD needs the 802.15.4 radio of the C5 boards */
+#if BOARD_HAS_802154 || defined(OBSIDIA_SHOT_ALL_TOOLS)
+#define OB_HAS_MESH_TOOL 1
+#else
+#define OB_HAS_MESH_TOOL 0
+#endif
+
 static int tool_count_for(int pil)
 {
     switch (pil) {
-    case PIL_BLUE:   return 4;
-    case PIL_RED:    return 3;
+    case PIL_BLUE:   return OB_HAS_MESH_TOOL ? 7 : 6;
+    case PIL_RED:    return 4;
     case PIL_AUDIO:  return 4;
     case PIL_LORA:   return 2;
     case PIL_SYSTEM: return 1;
@@ -418,18 +425,23 @@ static void draw_home_carousel(const rf_state_t *rf, const freq_state_t *fq,
  * ========================================================================= */
 static void get_tool_meta(int pil, int tool, const char **name, const char **desc)
 {
-    static const char *b_n[] = { "SURVEILLANCE", "WI-FI IDS", "DRONE // RF", "TRIPWIRE" };
+    static const char *b_n[] = { "SURVEILLANCE", "WI-FI IDS", "DRONE // RF", "TRIPWIRE",
+                                 "HOME GUARD", "WATCH MODE", "ZIGBEE SCAN" };
     static const char *b_d[] = {
         "AirTag, Flock LPR, Axon & Meta Glasses",
         "Deauth flood & Evil Twin attack watch",
         "FAA Remote ID drones & RF watch",
-        "Wi-Fi CSI room motion tripwire sensor"
+        "Wi-Fi CSI room motion tripwire sensor",
+        "Warns when your own Wi-Fi changes",
+        "Alerts when a chosen device goes missing",
+        "Zigbee & Thread networks + channel energy"
     };
-    static const char *r_n[] = { "WI-FI RECON", "PROBE OSINT", "LAB BEACON" };
+    static const char *r_n[] = { "WI-FI RECON", "PROBE OSINT", "LAB BEACON", "SECURITY CHECK" };
     static const char *r_d[] = {
         "Live AP scanner + security grading",
         "Client probe requests & saved SSIDs",
-        "Authorized OBSIDIA-LAB IDS test beacon"
+        "Authorized OBSIDIA-LAB IDS test beacon",
+        "Every network graded A to F, weakest first"
     };
     static const char *a_n[] = { "TRACK ID", "BPM // PITCH", "CAMELOT // KEYS", "SOUNDCHECK RTA" };
     static const char *a_d[] = {
@@ -443,8 +455,8 @@ static void get_tool_meta(int pil, int tool, const char **name, const char **des
         "Dual Meshtastic + MeshCore live feed",
         "Nearby LoRa nodes, RSSI & 915MHz floor"
     };
-    if (pil == PIL_BLUE)  { *name = b_n[tool % 4]; *desc = b_d[tool % 4]; return; }
-    if (pil == PIL_RED)   { *name = r_n[tool % 3]; *desc = r_d[tool % 3]; return; }
+    if (pil == PIL_BLUE)  { *name = b_n[tool % 7]; *desc = b_d[tool % 7]; return; }
+    if (pil == PIL_RED)   { *name = r_n[tool % 4]; *desc = r_d[tool % 4]; return; }
     if (pil == PIL_AUDIO) { *name = a_n[tool % 4]; *desc = a_d[tool % 4]; return; }
     if (pil == PIL_LORA)  { *name = l_n[tool % 2]; *desc = l_d[tool % 2]; return; }
     *name = "SYSTEM"; *desc = "Web Deck AP, Brightness & SD Card";
@@ -819,21 +831,45 @@ static void draw_wifi_ids(const rf_state_t *rf, const lora_state_t *lr)
         gfx_rtext(18, 106, "FLAGS ONE RADIO USING 3+ NETWORK NAMES", OB_MUTED, RFONT_SM);
     }
 
-    draw_cyber_box(8, 132, SCREEN_W - 16, 100, OB_SURF, OB_BDR, OB_CYAN, 10);
-    gfx_rtext(18, 137, "2.4GHZ SPECTRUM // CH 01-13", OB_CYAN, RFONT_SM);
-    for (int i = 0; i < RF_SPEC_2G_BINS; i++) {
-        int val = rf ? rf->spec_2g[i] : 0;
-        int bh = (val * 62) / 100;
-        if (bh < 5) bh = 5;
-        int bx = 20 + i * 22;
-        uint16_t bc = (val > 70) ? OB_CRIMSON : (val > 40) ? OB_GOLD : OB_CYAN;
-        ob_fill(bx, 214 - bh, 14, bh, bc);
-        gfx_hline(bx, 214 - bh, 14, OB_TEXT);
+    /* Deauth watch: who is being kicked off, where and why (HexDeck Deauth Alarm) */
+    bool likely = rf && rf->deauth_10s >= 10;
+    uint16_t dc = likely ? OB_CRIMSON : (rf && rf->deauth_10s) ? OB_GOLD : OB_CYAN;
+    draw_cyber_box(8, 132, SCREEN_W - 16, 100, OB_SURF, likely ? OB_CRIMSON : OB_BDR, dc, 10);
+    char dl[64];
+    snprintf(dl, sizeof(dl), "DEAUTH WATCH  //  LAST 10 S: %u", (unsigned)(rf ? rf->deauth_10s : 0));
+    gfx_rtext(18, 137, dl, dc, RFONT_SM);
+    if (likely) gfx_rtext_right(SCREEN_W - 18, 137, "LIKELY ATTACK", OB_CRIMSON, RFONT_SM);
+    /* per-second trace, oldest left */
+    int peak = 4;
+    if (rf) for (int i = 0; i < RF_DEAUTH_HIST; i++) if (rf->deauth_hist[i] > peak) peak = rf->deauth_hist[i];
+    for (int i = 0; i < RF_DEAUTH_HIST; i++) {
+        int v = rf ? rf->deauth_hist[i] : 0;
+        int bh = v ? 2 + (v * 30) / peak : 1;
+        int bx = 18 + i * ((SCREEN_W - 36) / RF_DEAUTH_HIST);
+        ob_fill(bx, 186 - bh, (SCREEN_W - 36) / RF_DEAUTH_HIST - 2, bh, v >= 5 ? OB_CRIMSON : v ? OB_GOLD : OB_BDR_DIM);
     }
-    for (int ch = 1; ch <= 13; ch += 4) {
-        char cl[4];
-        snprintf(cl, sizeof(cl), "%d", ch);
-        gfx_rtext_center(27 + (ch - 1) * 22, 216, cl, OB_MUTED, RFONT_SM);
+    const rf_kick_t *k = (rf && rf->kicks[0].ms) ? &rf->kicks[0] : NULL;
+    if (k) {
+        const char *net = NULL;
+        for (int i = 0; i < RF_MAX_APS; i++)
+            if (rf->aps[i].last_ms && rf->aps[i].ssid[0] && !memcmp(rf->aps[i].bssid, k->bssid, 6)) { net = rf->aps[i].ssid; break; }
+        char who[40], l1[80], l2[80], fitted[80];
+        if (net) snprintf(who, sizeof(who), "%s", net);
+        else snprintf(who, sizeof(who), "%02X:%02X:%02X:%02X:%02X:%02X", k->bssid[0], k->bssid[1], k->bssid[2], k->bssid[3], k->bssid[4], k->bssid[5]);
+        bool bcast = (k->to[0] & k->to[1] & k->to[2] & k->to[3] & k->to[4] & k->to[5]) == 0xFF;
+        char tgt[24];
+        if (bcast) snprintf(tgt, sizeof(tgt), "EVERYONE");
+        else snprintf(tgt, sizeof(tgt), "%02X:%02X:%02X:%02X", k->to[2], k->to[3], k->to[4], k->to[5]);
+        snprintf(l1, sizeof(l1), "%s %s -> %s", k->disassoc ? "DISASSOC" : "DEAUTH", who, tgt);
+        fit_text(fitted, sizeof(fitted), l1, SCREEN_W - 40, RFONT_SM);
+        gfx_rtext(18, 192, fitted, OB_TEXT, RFONT_SM);
+        snprintf(l2, sizeof(l2), "CH %u  //  %d dBm  //  REASON %u %s", (unsigned)k->channel, (int)k->rssi,
+                 (unsigned)k->reason, rd_reason_text(k->reason));
+        fit_text(fitted, sizeof(fitted), l2, SCREEN_W - 40, RFONT_SM);
+        gfx_rtext(18, 210, fitted, OB_MUTED, RFONT_SM);
+    } else {
+        gfx_rtext(18, 192, "NO DEAUTH FRAMES HEARD YET", OB_EMERALD, RFONT_SM);
+        gfx_rtext(18, 210, "LISTENS ONLY. 10+ IN 10 S READS LIKELY ATTACK", OB_MUTED, RFONT_SM);
     }
 }
 
@@ -906,9 +942,9 @@ static void draw_wifi_recon(const rf_state_t *rf, const lora_state_t *lr)
         const char *mk = oui_maker_radio(a->bssid);
         if (mk) snprintf(who, sizeof(who), "%s", mk);
         else snprintf(who, sizeof(who), "%02X:%02X:%02X", a->bssid[3], a->bssid[4], a->bssid[5]);
-        snprintf(meta, sizeof(meta), "CH%02u%s // %ddBm // %s%s%s",
+        snprintf(meta, sizeof(meta), "CH%02u%s // %ddBm // %s%s%s%s",
                  (unsigned)a->channel, a->band ? " 5G" : "", (int)a->rssi, who,
-                 a->is_wifi6 ? " // AX" : "", a->flag_twin ? " // TWIN!" : "");
+                 a->is_wifi6 ? " // AX" : "", a->wps ? " // WPS" : "", a->flag_twin ? " // TWIN!" : "");
         fit_text(fitted, sizeof(fitted), meta, SCREEN_W - 96, RFONT_SM);
         gfx_rtext(18, y + 21, fitted, a->flag_twin ? OB_CRIMSON : OB_MUTED, RFONT_SM);
         if (r == 0) ob_rect(8, y, SCREEN_W - 20, 37, OB_MUTED);
@@ -965,6 +1001,118 @@ static int find_avg(int from, int count)
     return n ? sum / n : -127;
 }
 
+/* ---- Watch Mode: rescan every 30 s, alert after 3 misses in a row ---- */
+#define WATCH_MS     30000U
+#define WATCH_MISSES 3
+static bool       s_w_on = false, s_w_paused = false, s_w_alert = false;
+static find_row_t s_w_t;
+static uint32_t   s_w_checks = 0, s_w_miss = 0, s_w_chg = 0, s_w_next = 0, s_w_last_check = 0;
+static int8_t     s_w_rssi = -127;
+static uint32_t   s_w_seen = 0;           /* ms the target was last heard, 0 = never */
+static uint8_t    s_w_ch = 0;
+
+static bool watching(const uint8_t mac[6]) { return s_w_on && !memcmp(s_w_t.mac, mac, 6); }
+
+static void watch_start(const find_row_t *t, uint32_t now_ms)
+{
+    s_w_on = true; s_w_paused = false; s_w_alert = false;
+    s_w_t = *t;
+    s_w_checks = s_w_miss = s_w_chg = 0;
+    s_w_rssi = -127; s_w_seen = 0; s_w_ch = t->ch;
+    s_w_last_check = now_ms;
+    s_w_next = now_ms + WATCH_MS;
+}
+
+static void watch_stop(void) { s_w_on = false; s_w_alert = false; }
+
+/* Latest sighting of the target in the live tables */
+static bool watch_lookup(const rf_state_t *rf, uint32_t *last, int8_t *rssi, uint8_t *ch)
+{
+    if (!rf) return false;
+    if (s_w_t.is_ap) {
+        for (int i = 0; i < RF_MAX_APS; i++)
+            if (rf->aps[i].last_ms && !memcmp(rf->aps[i].bssid, s_w_t.mac, 6)) {
+                *last = (uint32_t)rf->aps[i].last_ms; *rssi = rf->aps[i].rssi; *ch = rf->aps[i].channel; return true;
+            }
+        /* a Wi-Fi camera sign lives in the Bluetooth table */
+    }
+    for (int i = 0; i < RF_MAX_BLE; i++)
+        if (rf->ble[i].last_ms && !memcmp(rf->ble[i].mac, s_w_t.mac, 6)) {
+            *last = (uint32_t)rf->ble[i].last_ms; *rssi = rf->ble[i].rssi; *ch = 0; return true;
+        }
+    return false;
+}
+
+static void show_toast(const char *msg, uint32_t now_ms);
+static void ss_wake_for_alert(void);
+
+/* Once per frame: run a check when one is due */
+static void watch_tick(const rf_state_t *rf, uint32_t now_ms)
+{
+    if (!s_w_on || s_w_paused || (int32_t)(now_ms - s_w_next) < 0) return;
+    uint32_t last = 0; int8_t rssi = -127; uint8_t ch = 0;
+    bool found = watch_lookup(rf, &last, &rssi, &ch);
+    bool seen = found && (int32_t)(last - s_w_last_check) > 0;
+    s_w_checks++;
+    if (seen) {
+        s_w_miss = 0;
+        s_w_alert = false;
+        s_w_rssi = rssi;
+        s_w_seen = last;
+        if (s_w_t.is_ap && ch) {
+            if (s_w_ch && ch != s_w_ch) s_w_chg++;
+            s_w_ch = ch;
+        }
+    } else if (++s_w_miss >= WATCH_MISSES && !s_w_alert) {
+        s_w_alert = true;
+        ss_wake_for_alert();
+        show_toast("WATCH: TARGET MISSING", now_ms);
+    }
+    s_w_last_check = now_ms;
+    s_w_next = now_ms + WATCH_MS;
+}
+
+static const char *auth_name(uint8_t m)
+{
+    switch (m) {
+    case 0:  return "OPEN";      case 1:  return "WEP";
+    case 2:  return "WPA";       case 3:  return "WPA2";
+    case 4:  return "WPA/WPA2";  case 5:  return "WPA2-ENT";
+    case 6:  return "WPA3";      case 7:  return "WPA2/WPA3";
+    case 8:  return "WAPI";      case 9:  return "OWE";
+    case 10: return "WPA3-192";  case 13: return "DPP";
+    case 14: return "WPA3-ENT";  case 15: return "WPA2/3-ENT";
+    case 16: return "WPA-ENT";   default: return "UNKNOWN";
+    }
+}
+
+static uint16_t grade_col(char g)
+{
+    switch (g) {
+    case 'A': return OB_EMERALD;
+    case 'B': return OB_CYAN;
+    case 'C': return OB_GOLD;
+    case 'D': return OB_AMBER;
+    default:  return OB_CRIMSON;
+    }
+}
+
+/* Two action buttons in a row (Signal Finder, Watch, Home Guard) */
+#define BTN_Y 204
+#define BTN_H 26
+static void draw_btn(int x, int w, const char *txt, uint16_t col, bool lit)
+{
+    if (lit) gfx_fill_round_rect_aa(x, BTN_Y, w, BTN_H, 8, col, 255);
+    else gfx_fill_round_rect_aa(x, BTN_Y, w, BTN_H, 8, OB_SURF2, 255);
+    gfx_round_rect_aa(x, BTN_Y, w, BTN_H, 8, col);
+    gfx_rtext_center(x + w / 2, BTN_Y + 6, txt, lit ? OB_BG : col, RFONT_SM);
+}
+
+static bool finder_can_home(void)
+{
+    return s_find_t.is_ap && strcmp(s_find_t.label, "<hidden>") != 0 && strcmp(s_find_t.label, "TARGET") != 0;
+}
+
 static void draw_signal_finder(const rf_state_t *rf, const lora_state_t *lr, uint32_t now_ms)
 {
     uint16_t acc = (s_pil == PIL_RED) ? OB_CRIMSON : OB_CYAN;
@@ -1015,12 +1163,12 @@ static void draw_signal_finder(const rf_state_t *rf, const lora_state_t *lr, uin
     gfx_rtext_center(SCREEN_W / 2, 131, hint, hc, RFONT_MD);
 
     /* trace of recent readings, with the best so far */
-    draw_cyber_box(8, 152, SCREEN_W - 16, 80, OB_SURF, OB_BDR, acc, 8);
+    draw_cyber_box(8, 152, SCREEN_W - 16, 48, OB_SURF, OB_BDR, acc, 8);
     char best[40];
     if (s_fbest > -127) snprintf(best, sizeof(best), "BEST %d dBm  //  %d READINGS", (int)s_fbest, (int)(rf ? rf->focus_hits : 0));
     else snprintf(best, sizeof(best), "WAITING FOR THE FIRST READING");
     gfx_rtext(18, 156, best, OB_MUTED, RFONT_SM);
-    int ty0 = 172, th = 54;
+    int ty0 = 170, th = 26;
     #define FY(v) (ty0 + th - ((((v) + 100) < 0 ? 0 : (((v) + 100) > 65 ? 65 : ((v) + 100))) * th) / 65)
     if (s_fbest > -127) for (int x = 18; x < SCREEN_W - 18; x += 6) gfx_hline(x, FY(s_fbest), 3, OB_GOLD);
     for (int i = 1; i < s_fh_n; i++) {
@@ -1029,6 +1177,269 @@ static void draw_signal_finder(const rf_state_t *rf, const lora_state_t *lr, uin
         gfx_thick_line(x0, FY(s_fh[i - 1]), x1, FY(s_fh[i]), acc);
     }
     #undef FY
+
+    /* actions: watch it, or make its network home */
+    int bw = (SCREEN_W - 24) / 2;
+    bool w = watching(s_find_t.mac);
+    draw_btn(8, bw, w ? "WATCHING  //  STOP" : "WATCH", OB_GOLD, w);
+    bool home = rf && s_find_t.is_ap && rf->home_ssid[0] && !strcmp(rf->home_ssid, s_find_t.label);
+    if (finder_can_home()) draw_btn(16 + bw, bw, home ? "THIS IS HOME" : "SET HOME", OB_EMERALD, home);
+}
+
+/* ---- HOME GUARD: your own Wi-Fi, and what changed about it ---- */
+#define HG_ROW_Y0 92
+#define HG_ROW_H  44
+static void draw_home_guard(const rf_state_t *rf, const lora_state_t *lr, uint32_t now_ms)
+{
+    draw_top_bar(rf, lr, "HOME GUARD", true, OB_CYAN);
+    rows_reset(HG_ROW_Y0, HG_ROW_H);
+    bool home = rf && rf->home_ssid[0];
+    int nw = home ? rf->hg_count : 0;
+    uint16_t col = !home ? OB_GOLD : nw ? OB_CRIMSON : OB_EMERALD;
+    draw_cyber_box(8, 31, SCREEN_W - 16, 54, OB_SURF2, col, col, 8);
+    if (!home) {
+        gfx_rtext(18, 36, "NO HOME NETWORK YET", OB_GOLD, RFONT_MD);
+        gfx_rtext(18, 60, "SAVE YOURS TO GET WARNED WHEN IT CHANGES", OB_MUTED, RFONT_SM);
+        draw_cyber_box(8, 92, SCREEN_W - 16, 140, OB_SURF, OB_BDR, OB_CYAN, 10);
+        gfx_rtext(20, 102, "1. OPEN WI-FI RECON OR SECURITY CHECK", OB_TEXT, RFONT_SM);
+        gfx_rtext(20, 122, "2. TAP YOUR NETWORK", OB_TEXT, RFONT_SM);
+        gfx_rtext(20, 142, "3. TAP SET HOME", OB_TEXT, RFONT_SM);
+        gfx_rtext(20, 170, "WARNS ABOUT: AN UNKNOWN RADIO USING YOUR", OB_MUTED, RFONT_SM);
+        gfx_rtext(20, 186, "NAME, WEAKER SECURITY, OR WPS SWITCHED ON.", OB_MUTED, RFONT_SM);
+        gfx_rtext(20, 206, "MESH AND DUAL-BAND RADIOS ARE ADDED TOO.", OB_MUTED, RFONT_SM);
+        return;
+    }
+    char nm[40], l2[64];
+    fit_text(nm, sizeof(nm), rf->home_ssid, SCREEN_W - 120, RFONT_MD);
+    gfx_rtext(18, 36, nm, OB_TEXT, RFONT_MD);
+    if (nw) snprintf(l2, sizeof(l2), "%u RADIOS  //  %lu CHECKS  //  %d WARNING%s", (unsigned)rf->home_radios,
+                     (unsigned long)rf->home_checks, nw, nw == 1 ? "" : "S");
+    else snprintf(l2, sizeof(l2), "%u RADIOS  //  %lu CHECKS  //  ALL CLEAR", (unsigned)rf->home_radios,
+                  (unsigned long)rf->home_checks);
+    gfx_rtext(18, 60, l2, nw ? OB_RED_GLOW : OB_EMERALD, RFONT_SM);
+    gfx_fill_round_rect_aa(SCREEN_W - 92, 38, 74, 22, 7, OB_SURF, 255);
+    gfx_round_rect_aa(SCREEN_W - 92, 38, 74, 22, 7, OB_MUTED);
+    gfx_rtext_center(SCREEN_W - 55, 42, "FORGET", OB_MUTED, RFONT_SM);
+
+    if (!nw) {
+        draw_cyber_box(8, 92, SCREEN_W - 16, 140, OB_SURF, OB_BDR, OB_EMERALD, 10);
+        gfx_rtext_center(SCREEN_W / 2, 122, "YOUR NETWORK LOOKS AS SAVED", OB_EMERALD, RFONT_MD);
+        gfx_rtext_center(SCREEN_W / 2, 152, "CHECKED AFTER EVERY WI-FI SURVEY", OB_MUTED, RFONT_SM);
+        gfx_rtext_center(SCREEN_W / 2, 170, "A CHANGE MUST SHOW UP TWICE IN A ROW", OB_MUTED, RFONT_SM);
+        return;
+    }
+    for (int i = 0; i < nw && i < 3; i++) {
+        const rf_hg_warn_t *w = &rf->hg[i];
+        int y = HG_ROW_Y0 + i * HG_ROW_H;
+        draw_cyber_box(8, y, SCREEN_W - 16, HG_ROW_H - 4, OB_SURF, OB_BDR_DIM, OB_CRIMSON, 6);
+        ob_fill(8, y + 4, 3, HG_ROW_H - 12, OB_CRIMSON);
+        char t[64], d[80], fitted[80];
+        if (w->kind == HG_STRANGER) snprintf(t, sizeof(t), "UNKNOWN RADIO USES YOUR NAME");
+        else if (w->kind == HG_WEAKER) snprintf(t, sizeof(t), "WEAKER: %s -> %s", auth_name(w->was_auth), auth_name(w->auth));
+        else snprintf(t, sizeof(t), "WPS SWITCHED ON");
+        fit_text(fitted, sizeof(fitted), t, SCREEN_W - 110, RFONT_SM);
+        gfx_rtext(18, y + 4, fitted, OB_RED_GLOW, RFONT_SM);
+        const char *mk = (w->bssid[0] & 0x02) ? NULL : oui_maker_radio(w->bssid);   /* made-up address: no maker */
+        char age[8];
+        fmt_age(age, sizeof(age), (now_ms - (uint32_t)w->ms) / 1000);
+        snprintf(d, sizeof(d), "%02X:%02X:%02X:%02X%s%s  //  CH%u  //  %ddBm  //  %s", w->bssid[2], w->bssid[3],
+                 w->bssid[4], w->bssid[5], mk ? " " : "", mk ? mk : "", (unsigned)w->channel, (int)w->rssi, age);
+        fit_text(fitted, sizeof(fitted), d, SCREEN_W - 110, RFONT_SM);
+        gfx_rtext(18, y + 21, fitted, OB_MUTED, RFONT_SM);
+        gfx_fill_round_rect_aa(SCREEN_W - 84, y + 9, 66, 22, 7, OB_GOLD, 255);
+        gfx_rtext_center(SCREEN_W - 51, y + 13, "TRUST", OB_BG, RFONT_SM);
+        rows_add(w->bssid, true, w->channel, rf->home_ssid);
+    }
+}
+
+/* ---- WATCH MODE ---- */
+static void draw_watch(const rf_state_t *rf, const lora_state_t *lr, uint32_t now_ms)
+{
+    draw_top_bar(rf, lr, "WATCH MODE", true, OB_CYAN);
+    if (!s_w_on) {
+        draw_cyber_box(8, 31, SCREEN_W - 16, 201, OB_SURF, OB_BDR, OB_GOLD, 10);
+        gfx_rtext_center(SCREEN_W / 2, 52, "NOTHING WATCHED YET", OB_GOLD, RFONT_MD);
+        gfx_rtext(20, 86, "1. OPEN SURVEILLANCE, WI-FI RECON OR", OB_TEXT, RFONT_SM);
+        gfx_rtext(20, 102, "   SECURITY CHECK AND TAP A DEVICE", OB_TEXT, RFONT_SM);
+        gfx_rtext(20, 122, "2. TAP WATCH ON THE SIGNAL FINDER", OB_TEXT, RFONT_SM);
+        gfx_rtext(20, 154, "IT IS CHECKED EVERY 30 S. AFTER 3 MISSES", OB_MUTED, RFONT_SM);
+        gfx_rtext(20, 170, "IN A ROW IT RAISES AN ALERT.", OB_MUTED, RFONT_SM);
+        gfx_rtext(20, 194, "PHONES ROTATE BLUETOOTH ADDRESSES, SO", OB_MUTED, RFONT_SM);
+        gfx_rtext(20, 210, "THEY MAY DROP OUT ON THEIR OWN.", OB_MUTED, RFONT_SM);
+        return;
+    }
+    /* target */
+    draw_cyber_box(8, 31, SCREEN_W - 16, 44, OB_SURF2, OB_CYAN, OB_CYAN, 6);
+    char fitted[64], l2[64];
+    fit_text(fitted, sizeof(fitted), s_w_t.label, SCREEN_W - 90, RFONT_MD);
+    gfx_rtext(18, 35, fitted, OB_TEXT, RFONT_MD);
+    const uint8_t *m = s_w_t.mac;
+    const char *mk = s_w_t.is_ap ? oui_maker_radio(m) : oui_maker(m);
+    snprintf(l2, sizeof(l2), "%02X:%02X:%02X:%02X:%02X:%02X%s%s", m[0], m[1], m[2], m[3], m[4], m[5], mk ? "  //  " : "", mk ? mk : "");
+    fit_text(fitted, sizeof(fitted), l2, SCREEN_W - 40, RFONT_SM);
+    gfx_rtext(18, 55, fitted, OB_MUTED, RFONT_SM);
+    gfx_rtext_right(SCREEN_W - 18, 36, s_w_t.is_ap ? "WI-FI" : "BLE", OB_CYAN, RFONT_SM);
+
+    /* status */
+    const char *st; uint16_t sc;
+    char sbuf[32];
+    if (s_w_paused) { st = "PAUSED"; sc = OB_MUTED; }
+    else if (s_w_alert) { st = "!! MISSING !!"; sc = OB_CRIMSON; }
+    else if (s_w_miss) { snprintf(sbuf, sizeof(sbuf), "MISSED %lu OF %d", (unsigned long)s_w_miss, WATCH_MISSES); st = sbuf; sc = OB_GOLD; }
+    else if (!s_w_checks) { st = "FIRST CHECK SOON"; sc = OB_MUTED; }
+    else { st = "IN RANGE"; sc = OB_EMERALD; }
+    draw_cyber_box(8, 80, SCREEN_W - 16, 40, OB_SURF, sc, sc, 8);
+    gfx_rtext_center(SCREEN_W / 2, 88, st, sc, RFONT_LG);
+
+    /* stats */
+    char v[6][16];
+    const char *lab[6] = { "LAST SIGNAL", "LAST SEEN", "NEXT CHECK", "CHECKS", "MISSES", s_w_t.is_ap ? "CH CHANGES" : "INTERVAL" };
+    if (s_w_rssi > -127) snprintf(v[0], 16, "%d dBm", (int)s_w_rssi); else snprintf(v[0], 16, "--");
+    if (s_w_seen) { char a[8]; fmt_age(a, sizeof(a), (now_ms - s_w_seen) / 1000); snprintf(v[1], 16, "%s AGO", a); }
+    else snprintf(v[1], 16, "NOT YET");
+    if (s_w_paused) snprintf(v[2], 16, "--");
+    else { int32_t left = (int32_t)(s_w_next - now_ms); snprintf(v[2], 16, "%lds", (long)(left > 0 ? (left + 999) / 1000 : 0)); }
+    snprintf(v[3], 16, "%lu", (unsigned long)s_w_checks);
+    snprintf(v[4], 16, "%lu IN A ROW", (unsigned long)s_w_miss);
+    if (s_w_t.is_ap) snprintf(v[5], 16, "%lu", (unsigned long)s_w_chg); else snprintf(v[5], 16, "30 s");
+    int cw = (SCREEN_W - 28) / 3;
+    for (int i = 0; i < 6; i++) {
+        int x = 8 + (i % 3) * (cw + 6), y = 126 + (i / 3) * 38;
+        draw_cyber_box(x, y, cw, 34, OB_INSET, OB_BDR_DIM, OB_CYAN, 5);
+        gfx_rtext_center(x + cw / 2, y + 3, v[i], i == 4 && s_w_miss ? OB_GOLD : OB_TEXT, RFONT_SM);
+        gfx_rtext_center(x + cw / 2, y + 18, lab[i], OB_MUTED, RFONT_SM);
+    }
+    int bw = (SCREEN_W - 24) / 2;
+    draw_btn(8, bw, s_w_paused ? "RESUME" : "PAUSE", OB_GOLD, false);
+    draw_btn(16 + bw, bw, "STOP WATCHING", OB_CRIMSON, false);
+}
+
+/* ---- ZIGBEE SCAN: 802.15.4 energy and the networks heard (C5 boards) ---- */
+static void draw_mesh_scan(const rf_state_t *rf, const lora_state_t *lr, uint32_t now_ms)
+{
+    draw_top_bar(rf, lr, "ZIGBEE SCAN", true, OB_CYAN);
+    draw_cyber_box(8, 31, SCREEN_W - 16, 66, OB_SURF, OB_BDR, OB_CYAN, 8);
+    gfx_rtext(18, 35, "802.15.4 ENERGY  //  CH 11-26", OB_CYAN, RFONT_SM);
+    int bw = (SCREEN_W - 40) / RF_ED_CHANNELS;
+    int quiet = 0, qdb = 0;
+    for (int i = 0; i < RF_ED_CHANNELS; i++) {
+        int dbm = rf ? rf->ed_dbm[i] : -100;
+        int lvl = (dbm + 100) * 100 / 60;
+        if (lvl < 4) lvl = 4;
+        if (lvl > 100) lvl = 100;
+        int bh = lvl * 26 / 100;
+        bool lis = rf && rf->mesh_listen_ch == 11 + i;
+        uint16_t c = lvl > 66 ? OB_CRIMSON : lvl > 36 ? OB_GOLD : OB_CYAN;
+        ob_fill(20 + i * bw, 80 - bh, bw - 3, bh, c);
+        if (lis) gfx_hline(20 + i * bw, 82, bw - 3, OB_TEXT);
+        if (i == 0 || dbm < qdb) { qdb = dbm; quiet = 11 + i; }
+        if ((i & 3) == 0) { char cl[4]; snprintf(cl, sizeof(cl), "%d", 11 + i); gfx_rtext(20 + i * bw, 84, cl, OB_MUTED, RFONT_SM); }
+    }
+    char q[24];
+    snprintf(q, sizeof(q), "QUIETEST CH %d", quiet);
+    gfx_rtext_right(SCREEN_W - 18, 35, q, OB_EMERALD, RFONT_SM);
+
+    if (!rf || !rf->mesh_capable) {
+        draw_cyber_box(8, 104, SCREEN_W - 16, 128, OB_SURF, OB_BDR, OB_GOLD, 10);
+        gfx_rtext_center(SCREEN_W / 2, 140, "NEEDS A C5 BOARD", OB_GOLD, RFONT_MD);
+        gfx_rtext_center(SCREEN_W / 2, 168, "THE 802.15.4 RADIO IS ON T-DONGLE-C5 AND NM-CYD-C5", OB_MUTED, RFONT_SM);
+        return;
+    }
+    int n = rf->mesh_count;
+    const int vis = 4;
+    int off = clamp_scroll(n, vis);
+    for (int r = 0; r < vis && off + r < n; r++) {
+        const rf_mesh_t *m = &rf->meshes[off + r];
+        int y = 104 + r * 32;
+        uint16_t c = m->thread ? OB_VIOLET : OB_GOLD;
+        draw_cyber_box(8, y, SCREEN_W - 20, 29, OB_SURF, OB_BDR_DIM, c, 5);
+        ob_fill(8, y + 4, 3, 21, c);
+        gfx_fill_round_rect_aa(16, y + 5, 60, 19, 6, c, 255);
+        gfx_rtext_center(46, y + 8, m->thread ? "THREAD" : "ZIGBEE", OB_BG, RFONT_SM);
+        char l[72], age[8];
+        fmt_age(age, sizeof(age), (now_ms - (uint32_t)m->last_ms) / 1000);
+        snprintf(l, sizeof(l), "PAN %04X  CH%u  %ddBm  %u DEV  %s", (unsigned)m->pan,
+                 (unsigned)m->channel, (int)m->rssi, (unsigned)m->devices, age);
+        char fitted[72];
+        fit_text(fitted, sizeof(fitted), l, SCREEN_W - 100, RFONT_SM);
+        gfx_rtext(84, y + 8, fitted, OB_TEXT, RFONT_SM);
+    }
+    draw_scrollbar(SCREEN_W - 8, 104, 126, n, vis, off, OB_CYAN);
+    if (n == 0) {
+        char l[48];
+        snprintf(l, sizeof(l), "LISTENING ON CH %u...", (unsigned)(rf->mesh_listen_ch ? rf->mesh_listen_ch : 11));
+        draw_cyber_box(8, 104, SCREEN_W - 16, 128, OB_SURF, OB_BDR, OB_CYAN, 10);
+        gfx_rtext_center(SCREEN_W / 2, 134, l, OB_CYAN, RFONT_MD);
+        gfx_rtext_center(SCREEN_W / 2, 164, "A FULL ROUND OF 16 CHANNELS TAKES 16 S", OB_MUTED, RFONT_SM);
+        gfx_rtext_center(SCREEN_W / 2, 182, "IT NEVER JOINS OR DECRYPTS A NETWORK", OB_MUTED, RFONT_SM);
+    }
+}
+
+/* ---- SECURITY CHECK: every network graded A..F, weakest first ---- */
+static int graded_aps(const rf_state_t *rf, int idx[RF_MAX_APS], char g[RF_MAX_APS])
+{
+    int n = 0;
+    if (!rf) return 0;
+    for (int i = 0; i < RF_MAX_APS; i++) {
+        if (rf->aps[i].last_ms == 0) continue;
+        g[i] = rd_grade(rf->aps[i].auth_mode, rf->aps[i].wps, NULL);
+        int j = n++;
+        while (j > 0 && (g[idx[j - 1]] < g[i] || (g[idx[j - 1]] == g[i] && rf->aps[idx[j - 1]].rssi < rf->aps[i].rssi))) {
+            idx[j] = idx[j - 1]; j--;
+        }
+        idx[j] = i;
+    }
+    return n;
+}
+
+static void draw_security(const rf_state_t *rf, const lora_state_t *lr)
+{
+    draw_top_bar(rf, lr, "SECURITY CHECK", true, OB_CRIMSON);
+    int idx[RF_MAX_APS];
+    char g[RF_MAX_APS];
+    int n = graded_aps(rf, idx, g);
+    int cnt[5] = { 0 };                 /* A B C D F */
+    for (int i = 0; i < n; i++) { char c = g[idx[i]]; cnt[c == 'F' ? 4 : c - 'A' < 4 ? c - 'A' : 4]++; }
+    draw_cyber_box(8, 31, SCREEN_W - 16, 24, OB_SURF2, OB_CRIMSON, OB_CRIMSON, 6);
+    static const char L[5] = { 'A', 'B', 'C', 'D', 'F' };
+    int sx = (SCREEN_W - 32) / 5;
+    for (int i = 0; i < 5; i++) {
+        char b[12];
+        snprintf(b, sizeof(b), "%c  %d", L[i], cnt[i]);
+        gfx_rtext_center(16 + sx * i + sx / 2, 36, b, grade_col(L[i]), RFONT_SM);
+    }
+    const int vis = 4;
+    int off = clamp_scroll(n, vis);
+    rows_reset(60, 43);
+    for (int r = 0; r < vis && off + r < n; r++) {
+        const rf_ap_t *a = &rf->aps[idx[off + r]];
+        char gr = g[idx[off + r]];
+        const char *why;
+        rd_grade(a->auth_mode, a->wps, &why);
+        if (a->flag_twin) why = "Seen open and locked";
+        uint16_t gc = grade_col(gr);
+        int y = 60 + r * 43;
+        draw_cyber_box(8, y, SCREEN_W - 20, 39, OB_SURF, r == 0 ? OB_MUTED : OB_BDR_DIM, gc, 5);
+        gfx_fill_round_rect_aa(14, y + 5, 30, 29, 7, gc, 255);
+        char gs[2] = { gr, 0 };
+        gfx_rtext_center(29, y + 9, gs, OB_BG, RFONT_MD);
+        char ss[40], w2[64], up[40];
+        fit_text(ss, sizeof(ss), a->ssid[0] ? a->ssid : "<hidden>", SCREEN_W - 150, RFONT_MD);
+        gfx_rtext(52, y + 3, ss, a->ssid[0] ? OB_TEXT : OB_MUTED, RFONT_MD);
+        snprintf(up, sizeof(up), "%s", why);
+        for (char *c = up; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+        snprintf(w2, sizeof(w2), "%s", up);
+        char fitted[64];
+        fit_text(fitted, sizeof(fitted), w2, SCREEN_W - 150, RFONT_SM);
+        gfx_rtext(52, y + 21, fitted, a->flag_twin ? OB_CRIMSON : gc, RFONT_SM);
+        char rt[24];
+        snprintf(rt, sizeof(rt), "CH%u  %d", (unsigned)a->channel, (int)a->rssi);
+        gfx_rtext_right(SCREEN_W - 18, y + 5, rt, OB_MUTED, RFONT_SM);
+        gfx_rtext_right(SCREEN_W - 18, y + 21, auth_name(a->auth_mode), OB_MUTED, RFONT_SM);
+        rows_add(a->bssid, true, a->channel, a->ssid[0] ? a->ssid : "<hidden>");
+    }
+    draw_scrollbar(SCREEN_W - 8, 60, 172, n, vis, off, OB_CRIMSON);
+    if (n == 0) gfx_rtext_center(SCREEN_W / 2, 130, "SWEEPING WI-FI CHANNELS...", OB_CRIMSON, RFONT_MD);
 }
 
 static void draw_probe_osint(const rf_state_t *rf, const lora_state_t *lr)
@@ -1641,11 +2052,15 @@ static void render_cb(void *arg)
             if (s_tool == 0) draw_surveillance(c->rf, c->lr);
             else if (s_tool == 1) draw_wifi_ids(c->rf, c->lr);
             else if (s_tool == 2) draw_drone_rf(c->rf, c->lr);
-            else draw_csi_tripwire(c->rf, c->lr);
+            else if (s_tool == 3) draw_csi_tripwire(c->rf, c->lr);
+            else if (s_tool == 4) draw_home_guard(c->rf, c->lr, c->now_ms);
+            else if (s_tool == 5) draw_watch(c->rf, c->lr, c->now_ms);
+            else draw_mesh_scan(c->rf, c->lr, c->now_ms);
         } else if (s_pil == PIL_RED) {
             if (s_tool == 0) draw_wifi_recon(c->rf, c->lr);
             else if (s_tool == 1) draw_probe_osint(c->rf, c->lr);
-            else draw_lab_beacon(c->rf, c->lr);
+            else if (s_tool == 2) draw_lab_beacon(c->rf, c->lr);
+            else draw_security(c->rf, c->lr);
         } else if (s_pil == PIL_AUDIO) {
             if (s_tool == 0) draw_dj_trackid(c->rf, c->fq, c->lr);
             else if (s_tool == 1) draw_dj_deck(c->rf, c->fq, c->lr);
@@ -1712,6 +2127,13 @@ static void ss_wake(void)
 {
     s_ss_on = false;
     gfx_set_backlight(g_cfg.brightness);
+}
+
+/* An alert counts as input: wake the screen and restart the idle time */
+static void ss_wake_for_alert(void)
+{
+    if (s_ss_on) ss_wake();
+    s_last_input_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
 }
 
 void obsidia_ui_init(void)
@@ -1915,7 +2337,8 @@ static void send_chat(uint32_t now_ms)
 
 static bool is_find_list(void)
 {
-    return (s_pil == PIL_BLUE && (s_tool == 0 || s_tool == 1 || s_tool == 2)) || (s_pil == PIL_RED && s_tool == 0);
+    return (s_pil == PIL_BLUE && (s_tool == 0 || s_tool == 1 || s_tool == 2 || s_tool == 4)) ||
+           (s_pil == PIL_RED && (s_tool == 0 || s_tool == 3));
 }
 
 static void enter_level(ui_level_t lvl)
@@ -1927,6 +2350,27 @@ static void enter_level(ui_level_t lvl)
     if (lvl == LVL_ACTIVE_TOOL && s_pil == PIL_SYSTEM) s_sys_sel = 0;
 }
 
+/* Signal Finder actions */
+static void finder_toggle_watch(uint32_t now_ms)
+{
+    if (watching(s_find_t.mac)) { watch_stop(); show_toast("WATCH STOPPED", now_ms); }
+    else { watch_start(&s_find_t, now_ms); show_toast("WATCHING: CHECK EVERY 30 S", now_ms); }
+}
+
+static void finder_set_home(uint32_t now_ms)
+{
+    if (!finder_can_home()) { show_toast("PICK A NAMED WI-FI NETWORK", now_ms); return; }
+    show_toast(rf_scales_home_set(s_find_t.mac) ? "SAVED AS HOME" : "NOT IN THE LATEST SURVEY", now_ms);
+}
+
+static void watch_toggle_pause(uint32_t now_ms)
+{
+    if (!s_w_on) { show_toast("NOTHING WATCHED YET", now_ms); return; }
+    s_w_paused = !s_w_paused;
+    if (!s_w_paused) { s_w_last_check = now_ms; s_w_next = now_ms + WATCH_MS; }
+    show_toast(s_w_paused ? "WATCH PAUSED" : "WATCH RESUMED", now_ms);
+}
+
 static void trigger_open(uint32_t now_ms)
 {
     if (s_lvl == LVL_HOME) {
@@ -1935,7 +2379,9 @@ static void trigger_open(uint32_t now_ms)
     } else if (s_lvl == LVL_TOOL_CAROUSEL) {
         enter_level(LVL_ACTIVE_TOOL);
     } else if (s_find) {
-        return;
+        finder_toggle_watch(now_ms);
+    } else if (s_pil == PIL_BLUE && s_tool == 5) {
+        watch_toggle_pause(now_ms);
     } else if (is_find_list()) {
         if (s_rows_n > 0) find_open(&s_rows[0]);
         else show_toast("NOTHING TO FIND YET", now_ms);
@@ -2070,6 +2516,11 @@ void obsidia_ui_handle_input(const input_event_t *ev)
         else if (k == 's') nav_ud(+1, now_ms);
         else if (k == 'w') nav_ud(-1, now_ms);
         else if (k >= '1' && k <= '5') { s_pil = k - '1'; enter_level(LVL_HOME); }
+        else if (k == 'h' && s_find) finder_set_home(now_ms);
+        else if (k == 't' && s_lvl == LVL_ACTIVE_TOOL && s_pil == PIL_BLUE && s_tool == 4 && s_rows_n > 0) {
+            rf_scales_home_trust(s_rows[0].mac);
+            show_toast("TRUSTED", now_ms);
+        }
         break;
     }
     case IN_TAP: {
@@ -2145,7 +2596,35 @@ void obsidia_ui_handle_input(const input_event_t *ev)
             freq_step_key(+1);
             return;
         }
-        if (s_find) return;                             /* back button handled above */
+        if (s_find) {                                   /* back button handled above */
+            if (y >= BTN_Y - 4) {
+                if (x < SCREEN_W / 2) finder_toggle_watch(now_ms);
+                else finder_set_home(now_ms);
+            }
+            return;
+        }
+        if (s_pil == PIL_BLUE && s_tool == 5) {         /* WATCH: pause / stop */
+            if (y >= BTN_Y - 4 && s_w_on) {
+                if (x < SCREEN_W / 2) watch_toggle_pause(now_ms);
+                else { watch_stop(); show_toast("WATCH STOPPED", now_ms); }
+            }
+            return;
+        }
+        if (s_pil == PIL_BLUE && s_tool == 4) {         /* HOME GUARD: forget / trust */
+            if (x >= SCREEN_W - 96 && y >= 34 && y <= 64) {
+                rf_scales_home_clear();
+                show_toast("HOME FORGOTTEN", now_ms);
+                return;
+            }
+            if (x >= SCREEN_W - 90 && y >= HG_ROW_Y0) {
+                int row = (y - HG_ROW_Y0) / HG_ROW_H;
+                if (row >= 0 && row < s_rows_n) {
+                    rf_scales_home_trust(s_rows[row].mac);
+                    show_toast("TRUSTED: WON'T WARN AGAIN", now_ms);
+                    return;
+                }
+            }
+        }
         /* list screens: tap a row to find it, tap the right edge to page */
         if (is_find_list() && x < SCREEN_W - 24 && s_rows_h > 0 && y >= s_rows_y0) {
             int row = (y - s_rows_y0) / s_rows_h;
@@ -2162,6 +2641,10 @@ void obsidia_ui_handle_input(const input_event_t *ev)
 void obsidia_ui_render(const rf_state_t *rf, const freq_state_t *fq,
                        const lora_state_t *lr, uint32_t now_ms)
 {
+    watch_tick(rf, now_ms);
+    static uint8_t hg_prev = 0;
+    if (rf && rf->hg_count > hg_prev) { ss_wake_for_alert(); show_toast("HOME GUARD WARNING", now_ms); }
+    if (rf) hg_prev = rf->hg_count;
     uint32_t ss_ms = (uint32_t)SS_MINUTES[s_ss_idx] * 60000U;
     /* Signed: handle_input stamps its own clock, which can be a few ms ahead of the
      * now_ms the main loop passes in here. Unsigned, that wrapped to ~49 days and

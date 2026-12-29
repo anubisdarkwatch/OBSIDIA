@@ -20,7 +20,7 @@ static void home(void){ for(int i=0;i<3;i++) ev(IN_HOME,0); }
 static void go(int pil,int tool){ home(); ev(IN_KEY,'1'+pil); ev(IN_ACTION,0); if(pil==4) return; for(int i=0;i<tool;i++) ev(IN_NEXT,0); ev(IN_ACTION,0); }
 static void ble(int i,unsigned oui,const char*mac3,ble_kind_t k,int rssi,int seen,bool sh,const char*l){ rf_ble_t *b=&g_rf.ble[i]; b->mac[0]=oui>>16;b->mac[1]=oui>>8;b->mac[2]=oui; b->mac[3]=mac3[0];b->mac[4]=mac3[1];b->mac[5]=mac3[2]; b->rand_addr=(oui==0); if(!oui) b->mac[0]=0x5A; b->kind=k;b->rssi=rssi;b->seen=seen;b->is_shadow=sh;b->last_ms=1; strcpy(b->label,l); }
 static const unsigned AP_OUI[]={0x50C7BF,0x9C3DCF,0x245A4C,0x60A44C,0x02AB11,0x58EF68,0xF4F26D};
-static void ap(int i,const char*s,int ch,int band,int rssi,int auth,bool ax,bool tw){ rf_ap_t*a=&g_rf.aps[i]; a->bssid[0]=AP_OUI[i]>>16;a->bssid[1]=AP_OUI[i]>>8;a->bssid[2]=AP_OUI[i]; strcpy(a->ssid,s);a->channel=ch;a->band=band;a->rssi=rssi;a->auth_lvl=auth;a->is_wifi6=ax;a->flag_twin=tw;a->last_ms=1;a->bssid[3]=0x3a+i;a->bssid[4]=0x91;a->bssid[5]=0x10+i*7; }
+static void ap(int i,const char*s,int ch,int band,int rssi,int auth,bool ax,bool tw){ rf_ap_t*a=&g_rf.aps[i]; a->bssid[0]=AP_OUI[i]>>16;a->bssid[1]=AP_OUI[i]>>8;a->bssid[2]=AP_OUI[i]; strcpy(a->ssid,s);a->channel=ch;a->band=band;a->rssi=rssi;a->auth_lvl=auth; a->auth_mode=(uint8_t)(auth==0?0:auth==1?1:auth==2?3:6);a->is_wifi6=ax;a->flag_twin=tw;a->last_ms=1;a->bssid[3]=0x3a+i;a->bssid[4]=0x91;a->bssid[5]=0x10+i*7; }
 static void msg(int i,lora_net_t n,bool out,const char*s,const char*t,int rssi,int snr,int h,int age){ lora_msg_t*m=&g_lr.msgs[i]; m->net=n;m->outgoing=out;strcpy(m->sender,s);strcpy(m->text,t);m->rssi=rssi;m->snr=snr;m->hops=h;m->age_sec=age; }
 static void node(int i,lora_net_t n,const char*s,int rssi,int snr,int h,int role,int pk,int age){ lora_node_t*d=&g_lr.nodes[i]; d->net=n;strcpy(d->name,s);d->rssi=rssi;d->snr=snr;d->hops=h;d->role=role;d->pkts=pk;d->age_sec=age; }
 
@@ -50,6 +50,23 @@ int main(void){
   ap(0,"CoffeeHouse_Guest",6,0,-48,0,false,true); ap(1,"NETGEAR-5G",36,1,-55,2,true,false);
   ap(2,"Studio Booth",11,0,-61,3,true,false); ap(3,"xfinitywifi",1,0,-67,0,false,false);
   ap(4,"",6,0,-73,2,false,false); ap(5,"Linksys_2F",11,0,-80,1,false,false); ap(6,"DIRECT-HP-Print",6,0,-82,2,false,false);
+  g_rf.aps[1].wps=true; g_rf.aps[6].auth_mode=4;   /* NETGEAR-5G with WPS, the printer still on WPA/WPA2 */
+  /* deauth watch: a burst over the last few seconds */
+  { int dh[RF_DEAUTH_HIST]={0}; dh[22]=1; dh[25]=3; dh[26]=6; dh[27]=4; dh[28]=2; dh[29]=1;
+    for(int i=0;i<RF_DEAUTH_HIST;i++) g_rf.deauth_hist[i]=dh[i]; g_rf.deauth_10s=17;
+    rf_kick_t *k=&g_rf.kicks[0]; memcpy(k->bssid,g_rf.aps[2].bssid,6); memcpy(k->from,g_rf.aps[2].bssid,6); memset(k->to,0xFF,6);
+    k->reason=7; k->channel=11; k->rssi=-63; k->ms=1; }
+  /* Home Guard: home saved, one stranger using its name */
+  strcpy(g_rf.home_ssid,"Studio Booth"); g_rf.home_radios=2; g_rf.home_checks=214; g_rf.hg_count=2;
+  { rf_hg_warn_t *w=&g_rf.hg[0]; w->kind=HG_STRANGER; w->bssid[0]=0x02; w->bssid[2]=0x13; w->bssid[3]=0x37; w->bssid[4]=0xC0; w->bssid[5]=0x01;
+    w->channel=6; w->rssi=-52; w->auth=0; w->ms=1;
+    w=&g_rf.hg[1]; w->kind=HG_WPS; memcpy(w->bssid,g_rf.aps[2].bssid,6); w->channel=11; w->rssi=-61; w->auth=3; w->wps=true; w->ms=1; }
+  /* Zigbee / Thread networks */
+  g_rf.mesh_capable=true; g_rf.mesh_listen_ch=20; g_rf.mesh_count=3;
+  { int ed[16]={-92,-90,-88,-91,-71,-86,-89,-93,-84,-78,-90,-94,-62,-88,-91,-89}; for(int i=0;i<16;i++) g_rf.ed_dbm[i]=ed[i]; }
+  { rf_mesh_t *m=&g_rf.meshes[0]; m->pan=0x1A62; m->channel=15; m->rssi=-71; m->devices=9; m->frames=212; m->last_ms=1;
+    m=&g_rf.meshes[1]; m->pan=0xFACE; m->channel=25; m->rssi=-66; m->thread=true; m->devices=4; m->frames=88; m->last_ms=1;
+    m=&g_rf.meshes[2]; m->pan=0x0B7E; m->channel=20; m->rssi=-84; m->devices=2; m->frames=17; m->last_ms=1; }
   g_rf.csi_active=true; g_rf.csi_armed=true; g_rf.csi_thresh=55; g_rf.csi_motion=24; g_rf.csi_breaches=3;
   for(int i=0;i<RF_CSI_WAVE_LEN;i++) g_rf.csi_wave[i]=18+(int)(10*sin(i*0.5))+(i>44&&i<52?40:0);
   /* --- demo audio --- */
@@ -84,6 +101,13 @@ int main(void){
     for(unsigned i=0;i<sizeof walk/sizeof *walk;i++){ g_rf.focus_on=true; g_rf.focus_rssi=walk[i]; g_rf.focus_hits++; g_rf.focus_ms=now_ms; obsidia_ui_render(&g_rf,&g_fq,&g_lr,now_ms); now_ms+=400; } }
   g_rf.focus_ms=now_ms; save("14_signal_finder"); ev(IN_HOME,0);
   go(1,0); save("20_wifi_recon");
+  go(1,3); save("21_security_check");
+  go(0,4); save("15_home_guard");
+  /* Watch Mode on the top Surveillance row, after a few checks */
+  go(0,0); obsidia_ui_render(&g_rf,&g_fq,&g_lr,now_ms); ev(IN_ACTION,0); ev(IN_ACTION,0); ev(IN_HOME,0);
+  for(int i=0;i<7;i++){ if(i<4) g_rf.ble[0].last_ms=now_ms+1000; now_ms+=31000; g_now_us=(int64_t)now_ms*1000; obsidia_ui_render(&g_rf,&g_fq,&g_lr,now_ms); }
+  go(0,5); save("16_watch");
+  go(0,6); save("17_zigbee_scan");
   go(2,0); save("30_track_id");
   go(2,2); save("32_camelot");
   go(2,3); save("33_soundcheck");
