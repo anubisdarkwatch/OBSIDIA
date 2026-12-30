@@ -348,3 +348,117 @@ void rd_roster_tidy(rd_roster_t *ro, uint32_t now)
         else i++;
     }
 }
+
+/* ---- network grades ---- */
+char rd_grade(int auth, bool wps, const char **why)
+{
+    const char *w = "Security type unknown";
+    char g = 'C';
+    switch (auth) {
+    case 0:  g = 'F'; w = "Open: not encrypted"; break;
+    case 1:  g = 'F'; w = "WEP: broken in minutes"; break;
+    case 2: case 16: g = 'D'; w = "WPA only: outdated"; break;
+    case 4:  g = 'C'; w = "Still accepts old WPA"; break;
+    case 8:  g = 'C'; w = "WAPI: rarely updated"; break;
+    default:
+        if (wps && (auth == 3 || auth == 7)) { g = 'C'; w = "WPS on: guessable PIN"; break; }
+        switch (auth) {
+        case 3:  g = 'B'; w = "WPA2, fairly safe"; break;
+        case 7:  g = 'B'; w = "WPA3, also takes WPA2"; break;
+        case 5:  g = 'B'; w = "WPA2 Enterprise"; break;
+        case 15: g = 'B'; w = "WPA2/WPA3 Enterprise"; break;
+        case 9:  g = 'B'; w = "Encrypted, no password"; break;
+        case 6: case 11: case 12: g = 'A'; w = "WPA3"; break;
+        case 10: case 14: g = 'A'; w = "WPA3 Enterprise"; break;
+        case 13: g = 'A'; w = "DPP: keyed per device"; break;
+        default: break;
+        }
+    }
+    if (why) *why = w;
+    return g;
+}
+
+/* ---- deauthentication / disassociation ---- */
+bool rd_kick(const uint8_t *f, int n, rd_kick_t *k)
+{
+    if (n < 26 || (f[0] != 0xC0 && f[0] != 0xA0)) return false;
+    memcpy(k->to, f + 4, 6); memcpy(k->from, f + 10, 6); memcpy(k->bssid, f + 16, 6);
+    k->reason = (f[1] & 0x40) ? 0 : (uint16_t)(f[24] | (f[25] << 8));   /* 802.11w: reason is encrypted */
+    k->disassoc = (f[0] == 0xA0);
+    return true;
+}
+
+const char *rd_reason_text(uint16_t r)
+{
+    switch (r) {
+    case 0:  return "PROTECTED";
+    case 1:  return "UNSPECIFIED";
+    case 2:  return "AUTH EXPIRED";
+    case 3:  return "LEAVING";
+    case 4:  return "INACTIVE";
+    case 5:  return "AP FULL";
+    case 6:  return "NOT AUTHED";
+    case 7:  return "NOT ASSOCIATED";
+    case 8:  return "LEFT BSS";
+    case 15: return "HANDSHAKE TIMEOUT";
+    case 23: return "802.1X FAILED";
+    default: return "OTHER";
+    }
+}
+
+/* ---- Home Guard ---- */
+int rd_home_find(const rd_home_t *h, const uint8_t mac[6])
+{
+    for (int i = 0; i < h->count; i++) if (!memcmp(h->radio[i].mac, mac, 6)) return i;
+    return -1;
+}
+
+rd_sight_t rd_home_judge(const rd_home_t *h, const char *name, const uint8_t mac[6], int auth, bool wps)
+{
+    if (!h->name[0] || strcmp(h->name, name)) return RD_SIGHT_OTHER;
+    int i = rd_home_find(h, mac);
+    if (i < 0) return RD_SIGHT_STRANGER;
+    if (rd_grade(auth, false, NULL) > rd_grade(h->radio[i].auth, false, NULL)) return RD_SIGHT_WEAKER;
+    return (wps && !h->radio[i].wps) ? RD_SIGHT_WPS : RD_SIGHT_FINE;
+}
+
+void rd_home_trust(rd_home_t *h, const uint8_t mac[6], int auth, bool wps)
+{
+    int i = rd_home_find(h, mac);
+    if (i < 0) {
+        if (h->count == RD_HOME_RADIOS) {
+            memmove(h->radio, h->radio + 1, (RD_HOME_RADIOS - 1) * sizeof(rd_trusted_t));
+            h->count--;
+        }
+        i = h->count++;
+    }
+    memcpy(h->radio[i].mac, mac, 6);
+    h->radio[i].auth = (uint8_t)auth;
+    h->radio[i].wps = wps ? 1 : 0;
+}
+
+/* ---- 802.15.4 ---- */
+bool rd_mesh154(const uint8_t *f, int n, rd_mesh_t *m)
+{
+    if (n < 5) return false;
+    int fcf = f[0] | (f[1] << 8), type = fcf & 7, dst = (fcf >> 10) & 3, src = (fcf >> 14) & 3;
+    if (type == 2 || type > 3) return false;          /* acks and reserved types name no network */
+    int at = 3;
+    uint16_t pan = 0xFFFF, source = 0xFFFF;
+    if (dst) {
+        if (at + 2 > n) return false;
+        pan = (uint16_t)(f[at] | (f[at + 1] << 8));
+        at += 2 + (dst == 3 ? 8 : 2);
+    }
+    if (src) {
+        if (!(fcf & 0x40)) {                          /* no PAN ID compression: own source PAN */
+            if (at + 2 > n) return false;
+            pan = (uint16_t)(f[at] | (f[at + 1] << 8));
+            at += 2;
+        }
+        if (src == 2 && at + 2 <= n) source = (uint16_t)(f[at] | (f[at + 1] << 8));
+    }
+    if (pan == 0xFFFF) return false;
+    m->pan = pan; m->source = source; m->thread = (fcf & 8) != 0;
+    return true;
+}

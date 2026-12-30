@@ -94,6 +94,54 @@ int main(void)
     rd_roster_tidy(&ro, 9000 + 100000);
     CHECK(ro.count == 1);                                               /* honest one forgotten */
 
+    /* --- network grades --- */
+    const char *why = NULL;
+    CHECK(rd_grade(0, false, &why) == 'F' && !strcmp(why, "Open: not encrypted"));
+    CHECK(rd_grade(2, false, NULL) == 'D');
+    CHECK(rd_grade(4, false, NULL) == 'C');
+    CHECK(rd_grade(3, false, NULL) == 'B' && rd_grade(3, true, &why) == 'C' && !strcmp(why, "WPS on: guessable PIN"));
+    CHECK(rd_grade(6, true, NULL) == 'A');                              /* WPS does not hurt WPA3-only */
+    CHECK(rd_grade(7, false, NULL) == 'B');
+
+    /* --- deauth frame --- */
+    uint8_t da[26] = { 0xC0, 0x00 };
+    memset(da + 4, 0x11, 6); memset(da + 10, 0x22, 6); memset(da + 16, 0x33, 6); da[24] = 7;
+    rd_kick_t k;
+    CHECK(rd_kick(da, 26, &k) && k.reason == 7 && !k.disassoc && k.to[0] == 0x11 && k.bssid[5] == 0x33);
+    da[1] = 0x40;
+    CHECK(rd_kick(da, 26, &k) && k.reason == 0);                        /* protected (802.11w) */
+    da[0] = 0x80;
+    CHECK(!rd_kick(da, 26, &k));
+
+    /* --- Home Guard --- */
+    static rd_home_t home;
+    const uint8_t r1[6] = { 0xA0, 0, 0, 0, 0, 1 }, r2[6] = { 0xA0, 0, 0, 0, 0, 2 }, rx[6] = { 0xEE, 0, 0, 0, 0, 9 };
+    snprintf(home.name, sizeof(home.name), "Casa");
+    rd_home_trust(&home, r1, 3, false);
+    rd_home_trust(&home, r2, 3, false);
+    CHECK(home.count == 2);
+    CHECK(rd_home_judge(&home, "Other", rx, 0, false) == RD_SIGHT_OTHER);
+    CHECK(rd_home_judge(&home, "Casa", r1, 3, false) == RD_SIGHT_FINE);
+    CHECK(rd_home_judge(&home, "Casa", rx, 3, false) == RD_SIGHT_STRANGER);
+    CHECK(rd_home_judge(&home, "Casa", r2, 0, false) == RD_SIGHT_WEAKER);
+    CHECK(rd_home_judge(&home, "Casa", r2, 3, true) == RD_SIGHT_WPS);
+    CHECK(rd_home_judge(&home, "Casa", r2, 6, false) == RD_SIGHT_FINE);  /* stronger is fine */
+    rd_home_trust(&home, r2, 3, true);
+    CHECK(home.count == 2 && rd_home_judge(&home, "Casa", r2, 3, true) == RD_SIGHT_FINE);
+    for (int i = 0; i < 10; i++) { uint8_t m2[6] = { 0xB0, 0, 0, 0, 0, (uint8_t)i }; rd_home_trust(&home, m2, 3, false); }
+    CHECK(home.count == RD_HOME_RADIOS && rd_home_find(&home, r1) < 0);  /* oldest made room */
+
+    /* --- 802.15.4 networks --- */
+    rd_mesh_t mz;
+    const uint8_t zb[] = { 0x41, 0x88, 0x01, 0x34, 0x12, 0xFF, 0xFF, 0x00, 0x00 };   /* data, short dst/src, PAN 0x1234 compressed */
+    CHECK(rd_mesh154(zb, sizeof(zb), &mz) && mz.pan == 0x1234 && mz.source == 0x0000 && !mz.thread);
+    const uint8_t th[] = { 0x49, 0x88, 0x05, 0xCD, 0xAB, 0xFF, 0xFF, 0x01, 0x6C };   /* same, security bit set */
+    CHECK(rd_mesh154(th, sizeof(th), &mz) && mz.pan == 0xABCD && mz.source == 0x6C01 && mz.thread);
+    const uint8_t ack[] = { 0x02, 0x00, 0x07, 0x00, 0x00 };
+    CHECK(!rd_mesh154(ack, sizeof(ack), &mz));
+    const uint8_t bcn_req[] = { 0x03, 0x08, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0x07 };    /* broadcast PAN: no network */
+    CHECK(!rd_mesh154(bcn_req, sizeof(bcn_req), &mz));
+
     if (fail) { printf("%d decode test(s) FAILED\n", fail); return 1; }
     printf("decode tests passed\n");
     return 0;

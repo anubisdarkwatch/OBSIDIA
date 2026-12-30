@@ -93,3 +93,29 @@ static inline bool rd_radio_caught(const rd_radio_t *r) { return r->most >= RD_F
 /* True when this name is the one that gives the radio away. now in ms. */
 bool rd_roster_hear(rd_roster_t *ro, const uint8_t mac[6], const char *name, int channel, int rssi, uint32_t now);
 void rd_roster_tidy(rd_roster_t *ro, uint32_t now);
+
+/* ---- network grades A..F (from HexDeck's Security Check) ----
+ * auth is the ESP-IDF wifi_auth_mode_t number (rf_scales.c asserts the ones used). */
+char rd_grade(int auth, bool wps, const char **why);
+
+/* ---- deauthentication / disassociation frames ---- */
+typedef struct { uint8_t from[6], to[6], bssid[6]; uint16_t reason; bool disassoc; } rd_kick_t;
+bool rd_kick(const uint8_t *f, int n, rd_kick_t *k);
+const char *rd_reason_text(uint16_t reason);   /* short words for the 802.11 reason code */
+
+/* ---- Home Guard: your own network, its radios and their security ---- */
+#define RD_HOME_RADIOS 8
+typedef struct { uint8_t mac[6], auth, wps; } rd_trusted_t;
+typedef struct { uint8_t version, count; char name[33]; rd_trusted_t radio[RD_HOME_RADIOS]; } rd_home_t;
+typedef enum { RD_SIGHT_OTHER = 0, RD_SIGHT_FINE, RD_SIGHT_WPS, RD_SIGHT_WEAKER, RD_SIGHT_STRANGER } rd_sight_t;
+int  rd_home_find(const rd_home_t *h, const uint8_t mac[6]);
+/* Compares one surveyed network with what was saved */
+rd_sight_t rd_home_judge(const rd_home_t *h, const char *name, const uint8_t mac[6], int auth, bool wps);
+/* Adds a radio, or takes over its new settings; the oldest makes room */
+void rd_home_trust(rd_home_t *h, const uint8_t mac[6], int auth, bool wps);
+
+/* ---- 802.15.4 (Zigbee / Thread): which network a frame belongs to ----
+ * f starts at the frame control field. Thread secures frames at the MAC layer and
+ * Zigbee does not, which tells the two apart for data frames. */
+typedef struct { uint16_t pan, source; bool thread; } rd_mesh_t;
+bool rd_mesh154(const uint8_t *f, int n, rd_mesh_t *m);

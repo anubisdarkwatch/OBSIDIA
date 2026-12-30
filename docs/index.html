@@ -713,7 +713,7 @@
           {
             title: 'Wi-Fi IDS — Deauth, Evil Twin & Fake AP',
             tag: 'INTRUSION DETECT',
-            desc: 'Watches Wi-Fi management traffic for deauthentication / disassociation floods (the usual first step of a Wi-Fi attack) and for Evil Twin access points: the same network name broadcast from an unexpected radio or with weaker security. A Fake AP panel flags one radio answering to 3 or more network names within a minute, the way a Wi-Fi Pineapple or karma attack lures phones, and lists the names it is using. The screen also shows deauth frames per second and a 2.4 GHz channel activity chart.',
+            desc: 'Watches Wi-Fi management traffic for deauthentication / disassociation floods (the usual first step of a Wi-Fi attack) and for Evil Twin access points: the same network name broadcast from an unexpected radio or with weaker security. A Fake AP panel flags one radio answering to 3 or more network names within a minute, the way a Wi-Fi Pineapple or karma attack lures phones, and lists the names it is using. The Deauth Watch panel charts the last 30 seconds and shows the latest kick: which network, which device (or EVERYONE), channel, signal and the reason code in plain words. 10 or more frames in 10 seconds reads LIKELY ATTACK.',
             tip: 'Alerts also raise the threat score shown in the top bar on every screen.'
           },
           {
@@ -729,10 +729,28 @@
             tip: 'Remote ID is required on most drones flown in the US, EU and UK, so nearby legal drones should show up here. Press OK on a drone to walk toward it with Signal Finder.'
           },
           {
+            title: 'Home Guard — Your Own Wi-Fi',
+            tag: 'HOME WATCH',
+            desc: 'Save your home network once and OBSIDIA checks it after every Wi-Fi survey. It warns when an unknown radio uses your network\'s name (a possible evil twin), when your network\'s security gets weaker (for example WPA2 down to open or WPA), or when WPS is switched on. Radios of the same name with the same protection (mesh points, the 5 GHz side of the router) are saved with it. A change has to show up in two surveys in a row before it warns, so one odd reading never raises an alarm.',
+            tip: 'Set it from Signal Finder: open Wi-Fi Recon or Security Check, tap your network, then tap SET HOME. Tap TRUST on a warning you caused yourself (a new access point, say) and it will not warn about that radio again. FORGET clears home. Saved across restarts.'
+          },
+          {
+            title: 'Watch Mode — Missing Device Alert',
+            tag: 'WATCH',
+            desc: 'Keeps an eye on one access point or Bluetooth device: your bike tag, a camera, a router. It is checked every 30 seconds and raises an alert after 3 misses in a row. The screen shows the last signal, how long ago it was last heard, the number of checks, misses in a row and, for access points, how often it changed channel.',
+            tip: 'Start it with the WATCH button on Signal Finder (or OK there on keyboard boards). PAUSE and STOP WATCHING are on the Watch screen. Phones change their Bluetooth address every few minutes, so they make poor targets; tags, cameras and routers work well.'
+          },
+          {
+            title: 'Zigbee Scan — Zigbee & Thread Networks',
+            tag: '802.15.4 · C5 ONLY',
+            desc: 'On boards with an ESP32-C5 (T-Dongle-C5, NM-CYD-C5), measures energy on all sixteen 802.15.4 channels (11-26) and listens on one channel per second for smart-home traffic. Each network heard is listed with its PAN ID, channel, signal, the number of devices heard talking and whether it looks like Zigbee or Thread (Matter). The quietest channel is shown too, handy when you set up your own hub.',
+            tip: 'Receive-only: it never joins, sends or decrypts anything. A full round of all channels takes 16 seconds. Networks not heard for 5 minutes drop off.'
+          },
+          {
             title: 'Signal Finder — Warmer / Colder',
             tag: 'FOXHUNT',
             desc: 'Locks onto one tracker, camera, drone or access point and follows only that device: the radio stays on its channel, a large dBm gauge fills as you get closer, and the screen tells you GETTING WARMER, GETTING COLDER, HOLD STEADY or RIGHT HERE. A trace of recent readings and your best signal so far help you sweep a room or a car.',
-            tip: 'Open it with OK on Surveillance, Drone // RF or Wi-Fi Recon (top row), or tap a row on a touch screen. Back, up or Esc closes it. Hold the device still for a second at each spot: Bluetooth readings come a few times per second.'
+            tip: 'Open it with OK on Surveillance, Drone // RF, Wi-Fi Recon or Security Check (top row), or tap a row on a touch screen. Back, up or Esc closes it. The WATCH button starts Watch Mode on the target; SET HOME (H key) saves a Wi-Fi network for Home Guard. Hold the device still for a second at each spot: Bluetooth readings come a few times per second.'
           }
         ]
       },
@@ -746,6 +764,12 @@
             tag: '2.4 / 5 GHZ',
             desc: 'Sweeps nearby access points, ranks them by live signal strength (RSSI), shows channel and the router\'s maker (from the built-in IEEE list), and color-grades security posture at a glance: OPEN / WEP (Crimson alert), WPA2 (Gold), and WPA3 (Emerald). Press OK or tap a network to find it with Signal Finder.',
             tip: 'Hidden networks and Evil Twin suspects are marked. 2.4 GHz on all boards; 5 GHz and Wi-Fi 6 (AX) on T-Dongle-C5, NM-CYD-C5 and Tab5.'
+          },
+          {
+            title: 'Security Check — Graded A to F',
+            tag: 'AUDIT',
+            desc: 'Grades every network nearby from A to F and lists the weakest first, each with the reason: F for open or WEP, D for WPA only, C for WPA/WPA2 mixed mode, WAPI or WPS switched on (a guessable PIN), B for WPA2, OWE or enterprise, A for WPA3 and DPP. A count of each grade sits at the top. Networks seen both open and locked are flagged.',
+            tip: 'Tap a network to find it with Signal Finder or save it as home. Use it to check your own router after a firmware update or a settings change.'
           },
           {
             title: 'Client Probe OSINT Sniffer',

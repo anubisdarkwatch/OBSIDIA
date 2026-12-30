@@ -16,6 +16,10 @@
 #define RF_CSI_WAVE_LEN    64
 #define RF_MAX_DRONES      6
 #define RF_MAX_FAKES       4
+#define RF_MAX_KICKS       4
+#define RF_DEAUTH_HIST     30
+#define RF_MAX_HG_WARN     4
+#define RF_MAX_MESH        8
 #define RF_AP_SSID         "OBSIDIA"
 
 typedef enum {
@@ -50,6 +54,8 @@ typedef struct {
     uint8_t  band;       /* 0=2.4G, 1=5G */
     int8_t   rssi;
     uint8_t  auth_lvl;   /* 0=OPEN, 1=WEP, 2=WPA2, 3=WPA3 */
+    uint8_t  auth_mode;  /* ESP-IDF wifi_auth_mode_t, for the A..F grade */
+    bool     wps;        /* WPS switched on */
     bool     is_wifi6;
     bool     flag_twin;
     bool     flag_cam;
@@ -81,6 +87,40 @@ typedef struct {
     uint64_t last_ms;
 } rf_fake_t;
 
+/* One deauthentication / disassociation frame */
+typedef struct {
+    uint8_t  to[6], from[6], bssid[6];
+    uint16_t reason;
+    uint8_t  channel;
+    int8_t   rssi;
+    bool     disassoc;
+    uint64_t ms;
+} rf_kick_t;
+
+/* Home Guard warning about the network saved as home */
+typedef enum { HG_NONE = 0, HG_WPS, HG_WEAKER, HG_STRANGER } hg_kind_t;
+typedef struct {
+    uint8_t  kind;        /* hg_kind_t */
+    uint8_t  bssid[6];
+    uint8_t  channel;
+    int8_t   rssi;
+    uint8_t  auth;        /* what it uses now (wifi_auth_mode_t) */
+    uint8_t  was_auth;    /* what was saved (weaker), else 0 */
+    bool     wps;
+    uint64_t ms;
+} rf_hg_warn_t;
+
+/* A Zigbee or Thread network heard on 802.15.4 (C5 boards) */
+typedef struct {
+    uint16_t pan;
+    uint8_t  channel;
+    int8_t   rssi;
+    bool     thread;
+    uint8_t  devices;     /* distinct short addresses heard */
+    uint32_t frames;
+    uint64_t last_ms;
+} rf_mesh_t;
+
 typedef struct {
     uint8_t  src_mac[6];
     char     ssid[33];
@@ -97,6 +137,9 @@ typedef struct {
     uint16_t twin_anom;
     uint16_t deauth_pps;
     uint32_t deauth_total;
+    uint16_t deauth_10s;                       /* frames in the last ten seconds */
+    uint8_t  deauth_hist[RF_DEAUTH_HIST];      /* per second, oldest first */
+    rf_kick_t kicks[RF_MAX_KICKS];             /* newest first */
     uint16_t ble_total;
     uint16_t ble_trackers;
     uint16_t ble_drones;
@@ -136,6 +179,20 @@ typedef struct {
     rd_drone_t drones[RF_MAX_DRONES];   /* decoded Remote ID (Bluetooth + Wi-Fi) */
     rf_fake_t  fakes[RF_MAX_FAKES];
 
+    /* Home Guard */
+    char     home_ssid[33];
+    uint8_t  home_radios;
+    uint32_t home_checks;                      /* surveys compared with home */
+    uint8_t  hg_count;
+    rf_hg_warn_t hg[RF_MAX_HG_WARN];
+
+    /* Zigbee / Thread (C5 boards) */
+    bool     mesh_capable;
+    uint8_t  mesh_count;
+    uint8_t  mesh_listen_ch;
+    uint32_t mesh_frames;
+    rf_mesh_t meshes[RF_MAX_MESH];
+
     /* Signal Finder target */
     bool     focus_on;
     bool     focus_is_ap;
@@ -173,6 +230,12 @@ void rf_scales_set_sd_info(bool mounted, uint32_t records);
 /* Signal Finder: follow one AP (by BSSID, on its channel) or BLE device */
 void rf_scales_set_focus(const uint8_t mac[6], bool is_ap, uint8_t channel);
 void rf_scales_clear_focus(void);
+
+/* Home Guard: save the network this AP belongs to as home (with its sibling radios
+ * of the same protection), forget it, or accept a warning's radio as yours. */
+bool rf_scales_home_set(const uint8_t bssid[6]);
+void rf_scales_home_clear(void);
+void rf_scales_home_trust(const uint8_t bssid[6]);
 
 /* BLE ingestion. mac in display order (most significant byte first). */
 void rf_scales_ingest_ble(const uint8_t mac[6], uint32_t fp, ble_kind_t kind,
