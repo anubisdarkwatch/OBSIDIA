@@ -5,6 +5,7 @@
 #include "scales_cfg.h"
 #include "sd_store.h"
 #include "oui_makers.h"
+#include "ota_update.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -54,7 +55,6 @@ typedef enum {
 static ui_level_t  s_lvl = LVL_HOME;
 static int         s_pil = PIL_BLUE;
 static int         s_tool = 0;
-#define OBSIDIA_VERSION "v2.3"
 
 static char        s_chat_buf[100] = {0};
 static int         s_chat_len = 0;
@@ -1816,7 +1816,7 @@ static const uint8_t  SS_MINUTES[] = { 0, 1, 2, 5, 10 };
 static uint8_t  s_ss_idx = 3;            /* default 5 min */
 static void ss_cycle(int dir);
 
-typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH, SYS_SAVER, SYS_CSI, SYS_SIM, SYS_COUNT } sys_row_t;
+typedef enum { SYS_AP = 0, SYS_BRIGHT, SYS_AURA, SYS_FLIP, SYS_COLOR, SYS_TOUCH, SYS_SAVER, SYS_CSI, SYS_UPDATE, SYS_SIM, SYS_COUNT } sys_row_t;
 #define SYS_ROW_Y0   112
 #define SYS_ROW_H    30
 #define SYS_ROWS_VIS 4
@@ -1888,6 +1888,26 @@ static void sys_row_text(sys_row_t r, const rf_state_t *rf, const char **title, 
         snprintf(val, vn, "%u/10", (unsigned)g_cfg.csi_sensitivity);
         *col = OB_CYAN;
         break;
+    case SYS_UPDATE: {
+        ota_status_t u;
+        ota_update_get(&u);
+        *title = "FIRMWARE UPDATE";
+        *col = OB_EMERALD;
+        if (u.msg[0]) snprintf(sub, sn, "%s", u.msg);
+        else snprintf(sub, sn, "v%s  //  CHECKS THE OBSIDIA SITE", ota_update_version());
+        switch (u.phase) {
+        case OTA_NO_WIFI:     snprintf(val, vn, "SETUP"); *col = OB_GOLD; break;
+        case OTA_CONNECTING:
+        case OTA_CHECKING:    snprintf(val, vn, "..."); break;
+        case OTA_AVAILABLE:   snprintf(val, vn, "INSTALL"); *col = OB_GOLD; break;
+        case OTA_DOWNLOADING: snprintf(val, vn, "%u%%", (unsigned)u.pct); break;
+        case OTA_DONE:        snprintf(val, vn, "DONE"); break;
+        case OTA_UP_TO_DATE:  snprintf(val, vn, "LATEST"); break;
+        case OTA_FAILED:      snprintf(val, vn, "RETRY"); *col = OB_CRIMSON; break;
+        default:              snprintf(val, vn, "CHECK"); break;
+        }
+        break;
+    }
     default:
         *title = "RF DEMO SIMULATOR";
         snprintf(sub, sn, "PREVIEW ALERT SCREENS (25 S)");
@@ -1916,7 +1936,7 @@ static void draw_system(const rf_state_t *rf, const lora_state_t *lr)
     gfx_rtext(89, 41, "OBSIDIA", OB_CRIMSON, RFONT_LG);
     gfx_rtext(88, 40, "OBSIDIA", OB_TEXT, RFONT_LG);
     char bver[40];
-    snprintf(bver, sizeof(bver), "%s // %s", OBSIDIA_VERSION, BOARD_NAME);
+    snprintf(bver, sizeof(bver), "v%s // %s", ota_update_version(), BOARD_NAME);
     char fitb[48];
     fit_text(fitb, sizeof(fitb), bver, SYS_ARROW_X - 94, RFONT_SM);
     gfx_rtext(88, 66, fitb, OB_GOLD, RFONT_SM);
@@ -2016,10 +2036,38 @@ static void sys_activate(sys_row_t r, int dir, uint32_t now_ms)
         scales_cfg_save(&g_cfg);
         break;
     }
+    case SYS_UPDATE: {
+        if (ota_update_busy()) { show_toast("UPDATE ALREADY RUNNING", now_ms); break; }
+        if (!ota_update_has_wifi()) { show_toast("SAVE HOME WI-FI IN THE WEB CONSOLE", now_ms); break; }
+        ota_status_t u;
+        ota_update_get(&u);
+        if (u.phase == OTA_AVAILABLE) { ota_update_install(); show_toast("DOWNLOADING UPDATE...", now_ms); }
+        else { ota_update_check(); show_toast("CHECKING FOR AN UPDATE...", now_ms); }
+        break;
+    }
     default:
         rf_scales_cycle_sim();
         break;
     }
+}
+
+/* While a new version downloads: a progress card over everything, so nobody pulls the plug */
+static void draw_ota_overlay(void)
+{
+    ota_status_t u;
+    ota_update_get(&u);
+    if (u.phase != OTA_DOWNLOADING && u.phase != OTA_DONE) return;
+    int w = SCREEN_W - 60, h = 118, x = 30, y = (SCREEN_H - h) / 2;
+    gfx_fill_round_rect_aa(x - 6, y - 6, w + 12, h + 12, 16, OB_BG, 255);
+    draw_cyber_box(x, y, w, h, OB_SURF2, OB_EMERALD, OB_EMERALD, 12);
+    char t[40];
+    snprintf(t, sizeof(t), "UPDATING TO v%s", u.latest[0] ? u.latest : "?");
+    gfx_rtext_center(SCREEN_W / 2, y + 12, t, OB_EMERALD, RFONT_MD);
+    draw_led_bar(x + 18, y + 48, w - 36, 16, u.pct, OB_EMERALD);
+    char p[24];
+    snprintf(p, sizeof(p), "%u%%", (unsigned)u.pct);
+    gfx_rtext_center(SCREEN_W / 2, y + 70, u.phase == OTA_DONE ? "RESTARTING..." : p, OB_TEXT, RFONT_MD);
+    gfx_rtext_center(SCREEN_W / 2, y + 94, "KEEP IT POWERED", OB_GOLD, RFONT_SM);
 }
 
 /* =========================================================================
@@ -2073,6 +2121,7 @@ static void render_cb(void *arg)
             draw_system(c->rf, c->lr);
         }
     }
+    draw_ota_overlay();
 
     if (c->now_ms < s_toast_until && s_toast[0]) {
         /* keep the toast clear of the chat input bar */

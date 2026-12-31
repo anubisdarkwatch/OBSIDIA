@@ -215,6 +215,10 @@ esp_err_t rf_scales_init(void);
 void rf_scales_get_state(rf_state_t *out);
 
 /* Controls */
+/* Over-the-air update: pause the sentinel and hand the radio over as a plain station
+ * (AP kept up when the web deck is on). Every borrow that returns true needs a return. */
+bool rf_scales_radio_borrow(uint32_t timeout_ms);
+void rf_scales_radio_return(void);
 void rf_scales_set_ap(bool enable);          /* non-blocking: applied by the RF task */
 bool rf_scales_ap_pending(void);              /* true while an AP switch is queued */
 const char *rf_scales_ap_ssid(void);

@@ -114,6 +114,12 @@ foreach ($slug in $FlatBoards) {
     $sz = (Get-Item $outBin).Length
     $appBin = Join-Path $buildDir "anubis_scales_os.bin"
     $appSz = if (Test-Path $appBin) { (Get-Item $appBin).Length } else { 0 }
+
+    # App-only image + version file for over-the-air updates (see main/ota_update.c)
+    Copy-Item $appBin (Join-Path $OutDir "scalewatch-$slug-app.bin") -Force
+    $ver = (Get-Content (Join-Path $Root "version.txt") -Raw).Trim()
+    $json = '{"version":"' + $ver + '","board":"' + $slug + '","size":' + $appSz + '}'
+    [System.IO.File]::WriteAllText((Join-Path $OutDir "scalewatch-$slug-app.json"), $json + "`n")
     $Summary += [PSCustomObject]@{
         Board     = $slug
         Chip      = $chip

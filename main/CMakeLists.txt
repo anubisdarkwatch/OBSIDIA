@@ -22,6 +22,7 @@ idf_component_register(
         "scales_ui.c"
         "sd_store.c"
         "web_console.c"
+        "ota_update.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -31,6 +32,9 @@ idf_component_register(
         esp_event
         esp_netif
         esp_http_server
+        esp_http_client
+        esp_https_ota
+        app_update
         esp_timer
         bt
         esp_driver_gpio

@@ -7,6 +7,7 @@
 #include "led_aura.h"
 #include "lora_mesh.h"
 #include "obsidia_ui.h"
+#include "ota_update.h"
 #include "rf_scales.h"
 #include "scales_cfg.h"
 #include "scales_ui.h"
@@ -62,11 +63,16 @@ void app_main(void)
     lora_mesh_init();
     sd_store_init();
     web_console_init();
+    ota_update_init();
 
     uint32_t last_sd_ms = 0;
+    bool marked_good = false;
 
     while (1) {
         uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000LL);
+
+        /* A new version that has run for 30 s is kept; one that crashes before rolls back */
+        if (!marked_good && now_ms > 30000) { ota_update_mark_good(); marked_good = true; }
 
         input_event_t ev = input_hal_poll(now_ms);
         imu_state_t imu = imu_hal_poll(now_ms);

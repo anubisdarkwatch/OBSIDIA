@@ -14,6 +14,7 @@ OBSIDIA is a high-contrast Red & Black cyberpunk firmware and companion OS built
 <tr><td align="center"><img src="docs/screens/00_home_blue.png" width="280" alt="Home: Blue Team"><br><sub>Home: Blue Team</sub></td><td align="center"><img src="docs/screens/01_home_audio.png" width="280" alt="Home: DJ // Audio"><br><sub>Home: DJ // Audio</sub></td><td align="center"><img src="docs/screens/02_home_lora.png" width="280" alt="Home: LoRa Mesh"><br><sub>Home: LoRa Mesh</sub></td></tr>
 <tr><td align="center"><img src="docs/screens/10_surveillance.png" width="280" alt="Surveillance: trackers, cameras + maker names"><br><sub>Surveillance: trackers, cameras + maker names</sub></td><td align="center"><img src="docs/screens/11_drone_rf.png" width="280" alt="Drone // RF: decoded Remote ID"><br><sub>Drone // RF: decoded Remote ID</sub></td><td align="center"><img src="docs/screens/14_signal_finder.png" width="280" alt="Signal Finder: warmer / colder"><br><sub>Signal Finder: warmer / colder</sub></td></tr>
 <tr><td align="center"><img src="docs/screens/13_wifi_ids.png" width="280" alt="Wi-Fi IDS: fake AP + deauth watch"><br><sub>Wi-Fi IDS: fake AP + deauth watch</sub></td><td align="center"><img src="docs/screens/15_home_guard.png" width="280" alt="Home Guard: your own Wi-Fi"><br><sub>Home Guard: your own Wi-Fi</sub></td><td align="center"><img src="docs/screens/16_watch.png" width="280" alt="Watch Mode: missing device alert"><br><sub>Watch Mode: missing device alert</sub></td></tr>
+<tr><td align="center"><img src="docs/screens/51_update.png" width="280" alt="SYSTEM: firmware update over Wi-Fi"><br><sub>SYSTEM: firmware update over Wi-Fi</sub></td><td align="center"><img src="docs/screens/52_update_progress.png" width="280" alt="Update download progress"><br><sub>Update download progress</sub></td><td></td></tr>
 <tr><td align="center"><img src="docs/screens/21_security_check.png" width="280" alt="Security Check: graded A to F"><br><sub>Security Check: graded A to F</sub></td><td align="center"><img src="docs/screens/17_zigbee_scan.png" width="280" alt="Zigbee Scan: Zigbee + Thread networks (C5)"><br><sub>Zigbee Scan: Zigbee + Thread networks (C5)</sub></td><td align="center"><img src="docs/screens/20_wifi_recon.png" width="280" alt="Wi-Fi Recon: live AP scanner"><br><sub>Wi-Fi Recon: live AP scanner</sub></td></tr>
 <tr><td align="center"><img src="docs/screens/30_track_id.png" width="280" alt="Track ID + WAV clip log"><br><sub>Track ID + WAV clip log</sub></td><td align="center"><img src="docs/screens/32_camelot.png" width="280" alt="Camelot keys + piano scales"><br><sub>Camelot keys + piano scales</sub></td><td align="center"><img src="docs/screens/33_soundcheck.png" width="280" alt="Soundcheck RTA + booth SPL"><br><sub>Soundcheck RTA + booth SPL</sub></td></tr>
 <tr><td align="center"><img src="docs/screens/40_mesh_chat.png" width="280" alt="Mesh Chat: Meshtastic + MeshCore"><br><sub>Mesh Chat: Meshtastic + MeshCore</sub></td><td align="center"><img src="docs/screens/41_nodes.png" width="280" alt="LoRa nodes"><br><sub>LoRa nodes</sub></td><td align="center"><img src="docs/screens/50_system.png" width="280" alt="System settings"><br><sub>System settings</sub></td></tr>
@@ -86,7 +87,19 @@ Turn on **WEB DECK AP** in SYSTEM (hold the button on compact boards). The board
 - SSID `OBSIDIA`, password `obsidia-xxxx` (unique per device, shown on the SYSTEM screen)
 - Open `http://192.168.4.1` (a captive-portal DNS redirects most phones automatically)
 
-The deck shows threat score, audio engine, LoRa chat (send from the phone), LoRa nodes, the BLE watchlist and the Wi-Fi AP table, plus remote buttons and a phone-mic audio bridge. JSON is at `/api/state`; commands are `GET /api/cmd?…` and `GET /api/lora?t=<text>`.
+The deck shows threat score, audio engine, LoRa chat (send from the phone), LoRa nodes, the BLE watchlist and the Wi-Fi AP table, plus remote buttons and a phone-mic audio bridge. JSON is at `/api/state`; commands are `GET /api/cmd?…` and `GET /api/lora?t=<text>`; updates are `GET /api/update[?do=check|install]` and `POST /api/update` (`ssid`, `pass`).
+
+## Over-the-Air Updates
+
+From v2.4.0 the board can update itself over Wi-Fi from this repository's GitHub Pages site:
+
+1. Turn on **WEB DECK AP**, open `http://192.168.4.1` and save your home Wi-Fi name and password in the **Firmware update** card. They are stored only on the device.
+2. Tap **CHECK**, then **INSTALL UPDATE** (deck boards can also use **SYSTEM > FIRMWARE UPDATE**).
+3. The board joins your Wi-Fi just long enough to download, writes the new version into its spare slot, and restarts. If the new version fails to start or crashes in its first 30 seconds, it goes back to the old one.
+
+Boards flashed before v2.4.0 need **one last USB flash** from the web flasher to get the new two-slot layout. Settings and touch calibration are kept.
+
+For maintainers: `build_all.sh` / `build_all.ps1` write `docs/firmware/scalewatch-<board>-app.bin` and `-app.json` next to the merged images. Devices only install a version that is newer than their own, so **bump `version.txt`** for every release you want to reach them, rebuild and push to `main`.
 
 ---
 
@@ -110,7 +123,7 @@ Linux / macOS:
 
 ```bash
 . $IDF_PATH/export.sh
-./build_all.sh              # all boards -> docs/firmware/scalewatch-<board>-merged.bin
+./build_all.sh              # all boards -> docs/firmware/scalewatch-<board>-merged.bin (+ -app.bin / -app.json for OTA)
 ./build_all.sh tdeck        # one board
 esptool.py --chip esp32s3 -p /dev/ttyACM0 write_flash 0x0 docs/firmware/scalewatch-tdeck-merged.bin
 ```
