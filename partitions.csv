@@ -1,5 +1,7 @@
-# 4MB-compatible partition table (Classic CYD 4MB + works on 8MB/16MB boards)
-# Name,   Type, SubType, Offset,  Size, Flags
-nvs,      data, nvs,     0x9000,  0x6000,
-phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 0x2F0000,
+# 4 MB layout with two app slots for over-the-air updates (Classic CYD, CYD-3.2)
+# nvs keeps its old place, so settings and touch calibration survive the switch
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+otadata,  data, ota,     0xF000,   0x2000,
+ota_0,    app,  ota_0,   0x20000,  0x1F0000,
+ota_1,    app,  ota_1,   0x210000, 0x1F0000,

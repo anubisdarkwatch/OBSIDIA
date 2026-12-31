@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "obsidia_ui.h"
+#include "ota_update.h"
 #include "boards/board_hal.h"
 extern rf_state_t g_rf; extern freq_state_t g_fq; extern lora_state_t g_lr; extern int64_t g_now_us;
 uint16_t *gfx_host_fb(void);
@@ -118,6 +119,11 @@ int main(void){
    * screensaver (if it does, 50_system.png shows the screensaver) */
   { input_event_t e={IN_NONE,0,0,0}; g_now_us=(int64_t)(now_ms+20)*1000; obsidia_ui_handle_input(&e); }
   save("50_system");
+  /* SYSTEM > FIRMWARE UPDATE with a new version found, then the download card */
+  { extern ota_status_t g_ota; g_ota.phase=OTA_AVAILABLE; strcpy(g_ota.latest,"2.5.0"); strcpy(g_ota.msg,"VERSION 2.5.0 IS READY TO INSTALL");
+    for(int i=0;i<8;i++) ev(IN_DOWN,0); save("51_update");
+    g_ota.phase=OTA_DOWNLOADING; g_ota.pct=62; strcpy(g_ota.msg,"DOWNLOADING"); go(0,0); save("52_update_progress");
+    memset(&g_ota,0,sizeof g_ota); }
   now_ms += 6*60*1000; save("60_screensaver");   /* 6 min idle: default timeout is 5 */
   return 0;
 }

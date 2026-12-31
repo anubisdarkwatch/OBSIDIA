@@ -34,3 +34,11 @@ uint16_t input_hal_touch_last_z(void){ return 0; }
 bool rf_scales_home_set(const uint8_t b[6]){ (void)b; return true; }
 void rf_scales_home_clear(void){}
 void rf_scales_home_trust(const uint8_t b[6]){ (void)b; }
+#include "ota_update.h"
+const char *ota_update_version(void){ return "2.4.0"; }
+ota_status_t g_ota;
+void ota_update_get(ota_status_t *o){ *o=g_ota; }
+bool ota_update_busy(void){ return false; }
+bool ota_update_has_wifi(void){ return true; }
+void ota_update_check(void){}
+void ota_update_install(void){}

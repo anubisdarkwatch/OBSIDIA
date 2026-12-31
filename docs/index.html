@@ -871,6 +871,12 @@
             tip: 'Tab5 has its own settings page with battery %, brightness and glyph rain (OFF / SUBTLE / HIGH).'
           },
           {
+            title: 'Firmware Updates Over Wi-Fi',
+            tag: 'OTA',
+            desc: 'From v2.4.0 OBSIDIA can update itself from this site. Save your home Wi-Fi name and password once in the Firmware update card of the web console (192.168.4.1), then tap CHECK and INSTALL UPDATE, or use SYSTEM > FIRMWARE UPDATE on deck boards. The board joins your Wi-Fi only for the download, writes the new version into its spare slot and restarts. A version that fails to start, or crashes in its first 30 seconds, is rolled back automatically.',
+            tip: 'Boards flashed before v2.4.0 need one last USB flash from this page to get the two-slot layout; settings and touch calibration are kept. Keep the board powered while it downloads.'
+          },
+          {
             title: 'Hardware Capability Notes',
             tag: 'BOARD MATRIX',
             desc: 'OBSIDIA adapts automatically to your board: T-Deck has the full suite (LoRa + Mic + Touch + QWERTY); T-Dongle-C5 & NM-CYD-C5 add 5 GHz Wi-Fi 6; StickS3 adds wrist-tilt gyro + mic; Tab5 renders in 1280×720 HD; CYDs run the full RF + Touch suite.',

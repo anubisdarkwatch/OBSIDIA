@@ -5,6 +5,7 @@
 #include "lora_mesh.h"
 #include "rf_scales.h"
 #include "oui_makers.h"
+#include "ota_update.h"
 #include "scales_cfg.h"
 #include "scales_ui.h"
 
@@ -78,11 +79,23 @@ static const char HTML_PAGE[] =
 "<div id='scr' class='btns hide'><button onclick=\"cmd('scr=0')\">HOME</button><button onclick=\"cmd('scr=1')\">RADAR</button>"
 "<button onclick=\"cmd('scr=2')\">SPEC+CSI</button><button onclick=\"cmd('scr=3')\">WHEEL</button>"
 "<button onclick=\"cmd('scr=4')\">LAB</button><button onclick=\"cmd('scr=5')\">SYSTEM</button></div></div>"
+"<div class='card'><div class='k'>Firmware update over Wi-Fi</div><div id='uv'>--</div><div class='k' id='us'></div>"
+"<form class='btns' onsubmit='return saveWifi()'><input id='ws' maxlength='32' placeholder='home Wi-Fi name' autocomplete='off'>"
+"<input id='wp' type='password' maxlength='64' placeholder='password' autocomplete='off'><button>SAVE WI-FI</button></form>"
+"<div class='btns'><button onclick=\"upd('check')\">CHECK</button><button onclick=\"upd('install')\">INSTALL UPDATE</button></div>"
+"<div class='k'>The device joins this Wi-Fi only to download from the OBSIDIA site, then goes back to scanning. The web deck may drop for a moment.</div></div>"
 "</div></div><script>"
 "const $=i=>document.getElementById(i);"
 "const esc=s=>String(s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));"
 "const age=s=>s<60?s+'s':s<3600?(s/60|0)+'m':(s/3600|0)+'h';"
 "async function cmd(q){try{await fetch('/api/cmd?'+q);}catch(e){}poll();}"
+"async function upd(a){try{await fetch('/api/update?do='+a);}catch(e){}updPoll();}"
+"async function saveWifi(){const b='ssid='+encodeURIComponent($('ws').value)+'&pass='+encodeURIComponent($('wp').value);"
+"try{const r=await(await fetch('/api/update',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b})).json();"
+"if(!r.ok)alert(r.err||'not saved');else $('wp').value='';}catch(e){}updPoll();return false;}"
+"async function updPoll(){try{const u=await(await fetch('/api/update')).json();"
+"$('uv').textContent='RUNNING v'+u.v+(u.l?'  //  SITE v'+u.l:'')+(u.p==6?'  //  '+u.pct+'%':'');"
+"$('us').textContent=(u.w?'HOME WI-FI: '+u.w+' // ':'')+(u.m||'');}catch(e){}}updPoll();setInterval(updPoll,1500);"
 "async function sendMsg(){const t=$('tx');const v=t.value.trim();if(!v)return false;"
 "try{const r=await(await fetch('/api/lora?t='+encodeURIComponent(v))).json();if(r.ok)t.value='';else alert(r.err||'send failed');}catch(e){}poll();return false;}"
 "let micOn=false,ac,an,buf,tm;"
@@ -348,6 +361,59 @@ static esp_err_t h_cmd(httpd_req_t *r)
     return httpd_resp_sendstr(r, "{\"ok\":true}");
 }
 
+static void url_decode(char *s);
+
+static void json_esc(char *out, size_t n, const char *in)
+{
+    size_t o = 0;
+    for (; *in && o + 7 < n; in++) {
+        unsigned char c = (unsigned char)*in;
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
+        else if (c < 0x20) o += (size_t)snprintf(out + o, n - o, "\\u%04x", c);
+        else out[o++] = (char)c;
+    }
+    out[o] = '\0';
+}
+
+/* GET /api/update[?do=check|install] -> status. POST /api/update ssid=..&pass=.. -> save home Wi-Fi */
+static esp_err_t h_update(httpd_req_t *r)
+{
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    if (r->method == HTTP_POST) {
+        char body[160] = { 0 }, ssid[100] = { 0 }, pass[200] = { 0 };
+        int len = r->content_len < (int)sizeof(body) - 1 ? r->content_len : (int)sizeof(body) - 1, got = 0;
+        while (got < len) {
+            int n = httpd_req_recv(r, body + got, len - got);
+            if (n <= 0) return httpd_resp_send_500(r);
+            got += n;
+        }
+        httpd_query_key_value(body, "ssid", ssid, sizeof(ssid));
+        httpd_query_key_value(body, "pass", pass, sizeof(pass));
+        url_decode(ssid);
+        url_decode(pass);
+        bool ok = ota_update_set_wifi(ssid, pass);
+        memset(pass, 0, sizeof(pass));
+        memset(body, 0, sizeof(body));
+        return httpd_resp_sendstr(r, ok ? "{\"ok\":true}" :
+                                  "{\"ok\":false,\"err\":\"Name up to 32 characters, password empty or 8-64\"}");
+    }
+    char q[48] = { 0 }, v[16] = { 0 };
+    if (httpd_req_get_url_query_str(r, q, sizeof(q)) == ESP_OK && httpd_query_key_value(q, "do", v, sizeof(v)) == ESP_OK) {
+        if (!strcmp(v, "check")) ota_update_check();
+        else if (!strcmp(v, "install")) ota_update_install();
+    }
+    ota_status_t st;
+    ota_update_get(&st);
+    char wn[33], we[80], me[80], out[320];
+    ota_update_wifi_name(wn, sizeof(wn));
+    json_esc(we, sizeof(we), wn);
+    json_esc(me, sizeof(me), st.msg);
+    snprintf(out, sizeof(out), "{\"v\":\"%s\",\"l\":\"%s\",\"p\":%d,\"pct\":%u,\"w\":\"%s\",\"m\":\"%s\",\"busy\":%s}",
+             ota_update_version(), st.latest, (int)st.phase, (unsigned)st.pct, we, me, ota_update_busy() ? "true" : "false");
+    return httpd_resp_sendstr(r, out);
+}
+
 /* /api/lora?t=<urlencoded text> — queue a LoRa text on the active network(s) */
 static void url_decode(char *s)
 {
@@ -470,6 +536,10 @@ esp_err_t web_console_init(void)
     httpd_register_uri_handler(srv, &uc);
     httpd_register_uri_handler(srv, &ua);
     httpd_register_uri_handler(srv, &ul);
+    httpd_uri_t ug = { .uri = "/api/update", .method = HTTP_GET,  .handler = h_update };
+    httpd_uri_t up = { .uri = "/api/update", .method = HTTP_POST, .handler = h_update };
+    httpd_register_uri_handler(srv, &ug);
+    httpd_register_uri_handler(srv, &up);
     httpd_register_err_handler(srv, HTTPD_404_NOT_FOUND, h_404);
     xTaskCreate(dns_task, "obs_dns", 4096, NULL, 4, NULL);
     ESP_LOGI(TAG, "OBSIDIA web deck + phone-mic bridge ready");

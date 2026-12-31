@@ -990,6 +990,36 @@ void rf_scales_get_state(rf_state_t *out)
     }
 }
 
+bool rf_scales_radio_borrow(uint32_t timeout_ms)
+{
+    if (!s_radio_mtx) return false;
+    esp_wifi_scan_stop();
+    if (xSemaphoreTake(s_radio_mtx, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) return false;
+#if CONFIG_ESP_WIFI_CSI_ENABLED
+    esp_wifi_set_csi(false);
+#endif
+    esp_wifi_set_promiscuous(false);
+#if BOARD_HAS_802154 && CONFIG_IEEE802154_ENABLED
+    if (s_i154_ok) esp_ieee802154_sleep();
+#endif
+    esp_wifi_stop();
+    vTaskDelay(pdMS_TO_TICKS(35));
+    esp_wifi_set_mode(s_st.ap_running ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+#if BOARD_HAS_5GHZ && CONFIG_SOC_WIFI_SUPPORT_5G
+    esp_wifi_set_band_mode(WIFI_BAND_MODE_AUTO);
+#endif
+    esp_wifi_start();
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    return true;
+}
+
+void rf_scales_radio_return(void)
+{
+    if (!s_radio_mtx) return;
+    apply_radio_locked(s_st.ap_running);
+    xSemaphoreGive(s_radio_mtx);
+}
+
 void rf_scales_set_ap(bool enable)
 {
     /* Never block the caller (UI loop / HTTP handler): abort any running scan and let
